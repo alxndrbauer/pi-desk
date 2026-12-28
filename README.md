@@ -69,4 +69,4 @@ See [`deploy/pidesk-agent.service`](deploy/pidesk-agent.service) for a hardened 
 
 - Security details: [`SECURITY.md`](SECURITY.md)
 - Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- License: [`LICENSE`](LICENSE) (MIT)
+- License: [`LICENSE`](LICENSE) (MPL-2.0)

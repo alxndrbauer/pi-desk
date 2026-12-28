@@ -61,7 +61,7 @@
       "faq.q4": "Wie sicher ist der QR-Host-Export zwischen macOS und Android?",
       "faq.a4": "Die Host-Metadaten werden lokal mit deiner Passphrase über PBKDF2-HMAC-SHA256 (210.000 Iterationen) und AES-256-GCM verschlüsselt. Passwörter und Private Keys werden dabei niemals exportiert.",
       "faq.q5": "Unter welcher Lizenz steht Pi-Desk?",
-      "faq.a5": "Pi-Desk ist Open Source unter der MIT-Lizenz und kann kostenlos genutzt, angepasst und selbst gehostet werden."
+      "faq.a5": "Pi-Desk ist Open Source unter der MPL-2.0-Lizenz (Mozilla Public License 2.0) und kann kostenlos genutzt, angepasst und selbst gehostet werden."
     },
     en: {
       "skip": "Skip to content",
@@ -124,7 +124,7 @@
       "faq.q4": "How secure is the QR host export between macOS and Android?",
       "faq.a4": "Host metadata is encrypted locally with your passphrase using PBKDF2-HMAC-SHA256 (210,000 iterations) and AES-256-GCM. Passwords and private keys are never exported.",
       "faq.q5": "What license does Pi-Desk use?",
-      "faq.a5": "Pi-Desk is open source under the MIT License — free to use, modify, and self-host."
+      "faq.a5": "Pi-Desk is open source under the Mozilla Public License 2.0 (MPL-2.0) — free to use, modify, and self-host."
     }
   };
 
