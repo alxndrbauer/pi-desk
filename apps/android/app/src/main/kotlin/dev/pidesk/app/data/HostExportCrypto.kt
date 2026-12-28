@@ -27,7 +27,12 @@ object HostExportCrypto {
                 append("\"hostname\":\"").append(escapeJson(h.hostname)).append("\",")
                 append("\"port\":").append(h.port).append(',')
                 append("\"username\":\"").append(escapeJson(h.username)).append("\",")
-                append("\"mode\":\"").append(escapeJson(h.mode.name)).append("\",")
+                val modeName = when (h.mode) {
+                    ConnectionMode.SSH -> "Ssh"
+                    ConnectionMode.AGENT -> "Agent"
+                    ConnectionMode.DEMO -> "Demo"
+                }
+                append("\"mode\":\"").append(modeName).append("\",")
                 append("\"auth_method\":\"SshAgent\",")
                 append("\"save_sudo_password\":").append(h.saveSudoPassword)
                 append('}')
@@ -165,7 +170,11 @@ object HostExportCrypto {
     }
 
     private fun escapeJson(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"")
+        s.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
 
     private fun deriveKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

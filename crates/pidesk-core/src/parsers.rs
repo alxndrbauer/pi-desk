@@ -1499,7 +1499,7 @@ mod tests {
         let cfg = r#"
 # Comment
 Host pi5
-    HostName 192.168.178.42
+    HostName 192.0.2.42
     User pi
     Port 2222
     IdentityFile ~/.ssh/id_ed25519
@@ -1513,7 +1513,7 @@ Host *
         let hosts = parse_ssh_config(cfg);
         assert_eq!(hosts.len(), 2);
         assert_eq!(hosts[0].name, "pi5");
-        assert_eq!(hosts[0].hostname, "192.168.178.42");
+        assert_eq!(hosts[0].hostname, "192.0.2.42");
         assert_eq!(hosts[0].port, 2222);
         assert_eq!(
             hosts[0].auth_method,
@@ -1531,13 +1531,13 @@ Host *
     fn inherits_wildcard_defaults_and_resolves_targets() {
         let cfg = r#"
 Host pi
-    User abauer
-    Hostname 192.168.178.47
+    User piuser
+    Hostname 192.0.2.47
     PreferredAuthentications publickey
     IdentityFile ~/.ssh/id_rsa
 
 Host lab
-    Hostname 192.168.178.80
+    Hostname 192.0.2.80
 
 Host *
     User fallbackuser
@@ -1547,7 +1547,7 @@ Host *
         let hosts = parse_ssh_config(cfg);
         assert_eq!(hosts.len(), 2);
         assert_eq!(hosts[0].name, "pi");
-        assert_eq!(hosts[0].username, "abauer");
+        assert_eq!(hosts[0].username, "piuser");
         assert_eq!(hosts[0].port, 2200);
         assert_eq!(
             hosts[0].auth_method,
@@ -1568,19 +1568,19 @@ Host *
         );
 
         // Match concrete entry by IP (even when discovered via mDNS hostname)
-        let by_ip = resolve_ssh_config_for_target(cfg, "raspberrypi.local", Some("192.168.178.47"))
+        let by_ip = resolve_ssh_config_for_target(cfg, "raspberrypi.local", Some("192.0.2.47"))
             .unwrap();
         assert_eq!(by_ip.name, "pi");
-        assert_eq!(by_ip.username, "abauer");
-        assert_eq!(by_ip.hostname, "192.168.178.47");
+        assert_eq!(by_ip.username, "piuser");
+        assert_eq!(by_ip.hostname, "192.0.2.47");
 
         // Match concrete entry by alias
         let by_alias = resolve_ssh_config_for_target(cfg, "pi", None).unwrap();
-        assert_eq!(by_alias.hostname, "192.168.178.47");
+        assert_eq!(by_alias.hostname, "192.0.2.47");
 
         // Unknown LAN host falls back to Host * defaults
         let fallback =
-            resolve_ssh_config_for_target(cfg, "otherpi.local", Some("192.168.178.99")).unwrap();
+            resolve_ssh_config_for_target(cfg, "otherpi.local", Some("192.0.2.99")).unwrap();
         assert_eq!(fallback.username, "fallbackuser");
         assert_eq!(fallback.port, 2200);
         assert_eq!(
