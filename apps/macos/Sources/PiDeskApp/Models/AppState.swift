@@ -155,6 +155,7 @@ final class AppState {
     var isConnecting: Bool = false
     var showSshConfigPrompt: Bool = false
     var showAddHostSheet: Bool = false
+    var showHostExportSheet: Bool = false
     var prefillHostname: String = ""
     var prefillName: String = ""
     var prefillPort: UInt16 = 22
@@ -318,6 +319,41 @@ final class AppState {
         hosts.append(host)
         HostStore.save(hosts)
         selectHost(id)
+    }
+
+    func exportHostsEncrypted(passphrase: String) throws -> String {
+        let exportable = hosts.filter { !$0.isDemo }.map { $0.toFfiProfile() }
+        return try exportHostsUri(hosts: exportable, passphrase: passphrase)
+    }
+
+    func importHostsEncrypted(uri: String, passphrase: String) throws -> Int {
+        let imported = try importHostsUri(uri: uri, passphrase: passphrase)
+        var added = 0
+        for p in imported {
+            let exists = hosts.contains {
+                $0.hostname.caseInsensitiveCompare(p.hostname) == .orderedSame
+                    && $0.port == p.port
+                    && $0.username == p.username
+            }
+            if !exists {
+                let host = SavedHost(
+                    id: UUID().uuidString,
+                    name: p.name,
+                    hostname: p.hostname,
+                    port: p.port,
+                    username: p.username,
+                    isDemo: false,
+                    authMethod: p.authMethod,
+                    saveSudoPassword: false
+                )
+                hosts.append(host)
+                added += 1
+            }
+        }
+        if added > 0 {
+            HostStore.save(hosts)
+        }
+        return added
     }
 
     private let dismissedSshConfigKey = "pidesk.dismissedSshConfigIds"

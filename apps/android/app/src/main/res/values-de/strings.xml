@@ -34,7 +34,7 @@
     <string name="search_processes">Prozesse filtern…</string>
     <string name="search_logs">Logs filtern…</string>
     <string name="discovered_lan">Im LAN gefunden (mDNS)</string>
-    <string name="planned_v2">Vorgemerkt (v2+): Pi-Agent · QR-Export</string>
+    <string name="planned_v2">Vorgemerkt (v3+): Linux &amp; iOS Apps</string>
     <string name="docker_all_containers">Alle Container</string>
     <string name="docker_search">Container filtern…</string>
     <string name="docker_live">Live</string>

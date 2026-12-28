@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +72,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     var showHostSheet by remember { mutableStateOf(false) }
     var showAddHostDialog by remember { mutableStateOf(false) }
+    var showTransferDialog by remember { mutableStateOf(false) }
     var confirmReboot by remember { mutableStateOf(false) }
     var prefillHostname by remember { mutableStateOf("") }
     var prefillName by remember { mutableStateOf("") }
@@ -332,12 +334,17 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Hosts", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    IconButton(onClick = {
-                        prefillName = ""
-                        prefillHostname = ""
-                        showAddHostDialog = true
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
+                    Row {
+                        IconButton(onClick = { showTransferDialog = true }) {
+                            Icon(Icons.Default.Share, contentDescription = "Export / Import")
+                        }
+                        IconButton(onClick = {
+                            prefillName = ""
+                            prefillHostname = ""
+                            showAddHostDialog = true
+                        }) {
+                            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
+                        }
                     }
                 }
 
@@ -529,6 +536,49 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                 TextButton(onClick = { showAddHostDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            }
+        )
+    }
+
+    if (showTransferDialog) {
+        var passphrase by remember { mutableStateOf("") }
+        var uriInput by remember { mutableStateOf("") }
+        var feedback by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showTransferDialog = false },
+            title = { Text("Encrypted Host Transfer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = { Text("Passphrase (min. 8 chars)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = uriInput,
+                        onValueChange = { uriInput = it },
+                        label = { Text("pidesk://import?...") },
+                        maxLines = 3
+                    )
+                    feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.importHostsUri(uriInput, passphrase)
+                        .onSuccess { count -> feedback = "Imported $count host(s)" }
+                        .onFailure { err -> feedback = err.message }
+                }) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.exportHostsUri(passphrase)
+                        .onSuccess { uri -> uriInput = uri; feedback = "Encrypted URI generated" }
+                        .onFailure { err -> feedback = err.message }
+                }) { Text("Export") }
             }
         )
     }

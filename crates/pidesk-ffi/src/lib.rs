@@ -1,5 +1,6 @@
-use pidesk_core::backends::{DemoPiBackend, SshBackend};
+use pidesk_core::backends::{AgentBackend, DemoPiBackend, SshBackend};
 use pidesk_core::discovery::scan_lan_ssh_hosts;
+use pidesk_core::export::{export_hosts_encrypted, import_hosts_encrypted};
 use pidesk_core::parsers::{parse_ssh_config, resolve_ssh_config_for_target};
 use pidesk_core::{HostBackend, RollingMetricsBuffer, TerminalInput};
 use pidesk_domain::{
@@ -178,6 +179,23 @@ pub fn resolve_ssh_config_host(
     ip: Option<String>,
 ) -> Option<FfiHostProfile> {
     resolve_ssh_config_for_target(&content, &hostname, ip.as_deref()).map(Into::into)
+}
+
+/// Encrypts host profiles (without secrets) into a `pidesk://import?v=1&data=...` URI.
+#[uniffi::export]
+pub fn export_hosts_uri(
+    hosts: Vec<FfiHostProfile>,
+    passphrase: String,
+) -> Result<String, FfiError> {
+    let domain_hosts: Vec<HostProfile> = hosts.into_iter().map(Into::into).collect();
+    export_hosts_encrypted(&domain_hosts, &passphrase).map_err(FfiError::from)
+}
+
+/// Decrypts a `pidesk://import?v=1&data=...` URI with `passphrase` into host profiles.
+#[uniffi::export]
+pub fn import_hosts_uri(uri: String, passphrase: String) -> Result<Vec<FfiHostProfile>, FfiError> {
+    let hosts = import_hosts_encrypted(&uri, &passphrase).map_err(FfiError::from)?;
+    Ok(hosts.into_iter().map(Into::into).collect())
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -680,6 +698,22 @@ impl PiDeskSession {
         let domain_profile: HostProfile = profile.into();
         let backend: Arc<dyn HostBackend> =
             Arc::new(SshBackend::new(domain_profile, secret, expected_fingerprint));
+        rt.block_on(backend.connect()).map_err(FfiError::from)?;
+        Ok(Arc::new(Self {
+            rt,
+            backend,
+            history: Mutex::new(RollingMetricsBuffer::default()),
+        }))
+    }
+
+    /// Creates and connects a Pi-Agent HTTP session with Bearer token authentication.
+    #[uniffi::constructor]
+    pub fn new_agent(profile: FfiHostProfile, token: String) -> Result<Arc<Self>, FfiError> {
+        let rt = Arc::new(
+            Runtime::new().map_err(|e| FfiError::ConnectionFailed { msg: e.to_string() })?,
+        );
+        let domain_profile: HostProfile = profile.into();
+        let backend: Arc<dyn HostBackend> = Arc::new(AgentBackend::new(domain_profile, token));
         rt.block_on(backend.connect()).map_err(FfiError::from)?;
         Ok(Arc::new(Self {
             rt,

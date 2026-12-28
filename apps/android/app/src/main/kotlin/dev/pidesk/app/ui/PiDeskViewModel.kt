@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pidesk.app.data.DemoHostSession
+import dev.pidesk.app.data.HostExportCrypto
 import dev.pidesk.app.data.HostSession
 import dev.pidesk.app.data.HostStore
 import dev.pidesk.app.data.MdnsDiscoveryManager
@@ -135,6 +136,28 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun exportHostsUri(passphrase: String): Result<String> = runCatching {
+        HostExportCrypto.exportHostsUri(_uiState.value.hosts, passphrase)
+    }
+
+    fun importHostsUri(uri: String, passphrase: String): Result<Int> = runCatching {
+        val imported = HostExportCrypto.importHostsUri(uri, passphrase)
+        var added = 0
+        val next = _uiState.value.hosts.toMutableList()
+        imported.forEach { p ->
+            val exists = next.any { it.hostname.equals(p.hostname, ignoreCase = true) && it.port == p.port && it.username == p.username }
+            if (!exists) {
+                next += p
+                added++
+            }
+        }
+        if (added > 0) {
+            hostStore.saveHosts(next)
+            _uiState.update { it.copy(hosts = next) }
+        }
+        added
     }
 
     fun selectHost(id: String) {

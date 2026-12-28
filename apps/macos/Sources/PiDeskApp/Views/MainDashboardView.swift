@@ -203,6 +203,9 @@ struct MainDashboardView: View {
         .sheet(isPresented: $appState.showAddHostSheet) {
             AddHostSheet(appState: appState)
         }
+        .sheet(isPresented: $appState.showHostExportSheet) {
+            HostExportSheet(appState: appState)
+        }
         .sheet(item: $appState.pendingSudoRequest) { _ in
             SudoPromptSheet(appState: appState)
         }
@@ -242,6 +245,16 @@ private struct SidebarBrandHeader: View {
             Text("Pi-Desk")
                 .font(.headline.weight(.bold))
             Spacer()
+            Button {
+                appState.showHostExportSheet = true
+            } label: {
+                Image(systemName: "qrcode")
+                    .font(.callout)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L("export.title"))
+
             Button {
                 appState.importFromSshConfig()
             } label: {

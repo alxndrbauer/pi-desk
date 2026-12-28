@@ -2,8 +2,8 @@
 "sidebar.hosts" = "Hosts";
 "sidebar.discovered" = "LAN Discovered (mDNS)";
 "sidebar.views" = "Views";
-"sidebar.roadmap" = "Planned (v2+)";
-"sidebar.roadmap.items" = "Pi-Agent · QR Export";
+"sidebar.roadmap" = "Planned (v3+)";
+"sidebar.roadmap.items" = "Linux & iOS native apps";
 "tab.overview" = "Overview";
 "tab.processes" = "Processes";
 "tab.docker" = "Docker";
@@ -86,5 +86,13 @@
 "gpio.title" = "40-Pin GPIO Header";
 "gpio.select_hint" = "Select a pin on the header";
 "gpio.warning" = "Only change hardware pins when safe for your attached circuit.";
+"export.title" = "Encrypted Host Transfer";
+"export.subtitle" = "Exports host profiles with AES-256-GCM (no passwords or private keys). Minimum 8-char passphrase.";
+"export.tab.export" = "Export (QR)";
+"export.tab.import" = "Import";
+"export.passphrase" = "Passphrase (min. 8 chars)";
+"export.generate" = "Generate QR & URI";
+"export.import_action" = "Import Hosts";
+"export.copied" = "URI copied to clipboard";
 
 
