@@ -41,26 +41,32 @@ impl AgentBackend {
             "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
             self.profile.hostname, self.token
         );
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
-
-        let mut buf = Vec::new();
-        let mut chunk = [0_u8; 8192];
-        loop {
-            let n = stream
-                .read(&mut chunk)
+        let io_timeout = std::time::Duration::from_secs(10);
+        let buf = tokio::time::timeout(io_timeout, async {
+            stream
+                .write_all(req.as_bytes())
                 .await
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
-            if n == 0 {
-                break;
+
+            let mut buf = Vec::new();
+            let mut chunk = [0_u8; 8192];
+            loop {
+                let n = stream
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                if buf.len() + n > 8 * 1024 * 1024 {
+                    return Err(PiDeskError::ParseError("Agent response too large".into()));
+                }
+                buf.extend_from_slice(&chunk[..n]);
             }
-            if buf.len() + n > 8 * 1024 * 1024 {
-                return Err(PiDeskError::ParseError("Agent response too large".into()));
-            }
-            buf.extend_from_slice(&chunk[..n]);
-        }
+            Ok::<Vec<u8>, PiDeskError>(buf)
+        })
+        .await
+        .map_err(|_| PiDeskError::ConnectionFailed("Timed out reading Pi-Agent response".into()))??;
 
         let raw = String::from_utf8_lossy(&buf);
         let (head, body) = raw

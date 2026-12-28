@@ -118,6 +118,9 @@ pub fn import_hosts_encrypted(
         .decode(&envelope.ct)
         .map_err(|e| PiDeskError::ParseError(format!("Invalid ciphertext: {e}")))?;
 
+    if salt.len() < 16 {
+        return Err(PiDeskError::InvalidInput("Invalid salt length".into()));
+    }
     if nonce_bytes.len() != 12 {
         return Err(PiDeskError::InvalidInput("Invalid AES-GCM nonce length".into()));
     }

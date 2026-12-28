@@ -780,10 +780,8 @@ fn parse_ssh_config_blocks(input: &str) -> Vec<SshConfigBlock> {
                 "hostname" => b.hostname = Some(val.to_string()),
                 "user" => b.user = Some(val.to_string()),
                 "port" => b.port = val.parse::<u16>().ok(),
-                "identityfile" => {
-                    if b.identity_file.is_none() {
-                        b.identity_file = Some(val.to_string());
-                    }
+                "identityfile" if b.identity_file.is_none() => {
+                    b.identity_file = Some(val.to_string());
                 }
                 _ => {}
             }
@@ -1112,9 +1110,7 @@ pub fn parse_journalctl_output(input: &str) -> Vec<LogLine> {
 /// Parses tab-delimited GNU `find -printf '%y\t%s\t%TY-%Tm-%TdT%TH:%TM:%TS\t%M\t%u\t%f\n'`
 /// output into a sorted [`DirectoryListing`] (directories first, then case-insensitive name).
 pub fn parse_find_directory_listing(current_path: &str, entries_output: &str) -> DirectoryListing {
-    let base = if current_path.is_empty() {
-        "/"
-    } else if current_path == "/" {
+    let base = if current_path.is_empty() || current_path == "/" {
         "/"
     } else {
         current_path.trim_end_matches('/')

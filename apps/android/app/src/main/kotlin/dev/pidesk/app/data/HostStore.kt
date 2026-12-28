@@ -28,10 +28,13 @@ class HostStore(context: Context) {
                 .getOrDefault(ConnectionMode.SSH)
             val authKind = runCatching { AuthKind.valueOf(obj.optString("authKind", "SSH_KEY")) }
                 .getOrDefault(AuthKind.SSH_KEY)
+            val id = obj.optString("id", "").takeIf { it.isNotEmpty() } ?: continue
+            val hostname = obj.optString("hostname", "").takeIf { it.isNotEmpty() } ?: continue
+            val name = obj.optString("name", hostname).ifEmpty { hostname }
             list += HostProfile(
-                id = obj.getString("id"),
-                name = obj.getString("name"),
-                hostname = obj.getString("hostname"),
+                id = id,
+                name = name,
+                hostname = hostname,
                 port = obj.optInt("port", 22),
                 username = obj.optString("username", "pi"),
                 mode = mode,

@@ -32,8 +32,12 @@ object HostExportCrypto {
                     ConnectionMode.AGENT -> "Agent"
                     ConnectionMode.DEMO -> "Demo"
                 }
+                val authName = when (h.authKind) {
+                    AuthKind.SSH_KEY -> "\"SshKey\""
+                    AuthKind.PASSWORD -> "\"Password\""
+                }
                 append("\"mode\":\"").append(modeName).append("\",")
-                append("\"auth_method\":\"SshAgent\",")
+                append("\"auth_method\":").append(authName).append(',')
                 append("\"save_sudo_password\":").append(h.saveSudoPassword)
                 append('}')
             }
@@ -145,14 +149,20 @@ object HostExportCrypto {
             val name = extractStringField(obj, "name") ?: hostname
             val port = extractIntField(obj, "port") ?: 22
             val username = extractStringField(obj, "username") ?: "pi"
+            val mode = when (extractStringField(obj, "mode")) {
+                "Agent", "AGENT" -> ConnectionMode.AGENT
+                "Demo", "DEMO" -> ConnectionMode.DEMO
+                else -> ConnectionMode.SSH
+            }
+            val authKind = if (obj.contains("\"Password\"")) AuthKind.PASSWORD else AuthKind.SSH_KEY
             HostProfile(
                 id = UUID.randomUUID().toString(),
                 name = name,
                 hostname = hostname,
                 port = port,
                 username = username,
-                mode = ConnectionMode.SSH,
-                authKind = AuthKind.SSH_KEY,
+                mode = mode,
+                authKind = authKind,
                 saveSudoPassword = false
             )
         }
@@ -161,7 +171,13 @@ object HostExportCrypto {
     private fun extractStringField(json: String, key: String): String? {
         val regex = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
         val raw = regex.find(json)?.groupValues?.get(1) ?: return null
-        return raw.replace("\\\"", "\"").replace("\\\\", "\\")
+        return raw
+            .replace("\\\"", "\"")
+            .replace("\\n", "\n")
+            .replace("\\r", "\r")
+            .replace("\\t", "\t")
+            .replace("\\/", "/")
+            .replace("\\\\", "\\")
     }
 
     private fun extractIntField(json: String, key: String): Int? {
@@ -179,7 +195,11 @@ object HostExportCrypto {
     private fun deriveKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
-        val secret = factory.generateSecret(spec).encoded
-        return SecretKeySpec(secret, "AES")
+        return try {
+            val secret = factory.generateSecret(spec).encoded
+            SecretKeySpec(secret, "AES")
+        } finally {
+            spec.clearPassword()
+        }
     }
 }

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
 
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
@@ -69,12 +69,13 @@ fn now_unix_ms() -> u64 {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0_u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    let len_diff = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    let mut diff = len_diff;
+    for i in 0..max_len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(x ^ y);
     }
     diff == 0
 }
@@ -299,13 +300,19 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
         }
     });
 
+    let conn_limit = Arc::new(Semaphore::new(64));
     tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
                 break;
             };
+            let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                drop(stream);
+                continue;
+            };
             let st = state.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let _ = handle_connection(stream, st).await;
             });
         }
@@ -317,18 +324,30 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
 async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<AgentState>>) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0_u8; 2048];
-    loop {
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            break;
+    let read_res = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+            if buf.len() >= 16_384 {
+                break;
+            }
         }
-        buf.extend_from_slice(&tmp[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= 16_384 {
-            break;
-        }
-    }
+        Ok::<(), std::io::Error>(())
+    })
+    .await;
 
-    if buf.len() >= 16_384 {
+    if read_res.is_err() {
+        return write_http_response(&mut stream, 408, "Request Timeout", r#"{"error":"Request timeout"}"#).await;
+    }
+    read_res.unwrap()?;
+
+    if !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() >= 16_384 {
         return write_http_response(&mut stream, 413, "Payload Too Large", r#"{"error":"Request too large"}"#).await;
     }
 
@@ -337,7 +356,8 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<AgentState>>
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("/");
+    let raw_path = parts.next().unwrap_or("/");
+    let path = raw_path.split('?').next().unwrap_or(raw_path);
 
     if method != "GET" {
         return write_http_response(&mut stream, 405, "Method Not Allowed", r#"{"error":"GET only"}"#).await;
@@ -451,7 +471,10 @@ async fn write_http_response(stream: &mut TcpStream, code: u16, reason: &str, js
         "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
         json_body.len()
     );
-    stream.write_all(resp.as_bytes()).await
+    match tokio::time::timeout(std::time::Duration::from_secs(10), stream.write_all(resp.as_bytes())).await {
+        Ok(res) => res,
+        Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "write timeout")),
+    }
 }
 
 #[cfg(test)]

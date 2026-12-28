@@ -43,7 +43,7 @@ class SecretStore(context: Context) {
         prefs.edit().putString(account, payload).apply()
     }
 
-    fun loadSecret(account: String): String? {
+    fun loadSecret(account: String): String? = runCatching {
         val payload = prefs.getString(account, null) ?: return null
         val parts = payload.split(":")
         if (parts.size != 2) return null
@@ -51,6 +51,6 @@ class SecretStore(context: Context) {
         val data = Base64.decode(parts[1], Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-        return String(cipher.doFinal(data), Charsets.UTF_8)
-    }
+        String(cipher.doFinal(data), Charsets.UTF_8)
+    }.getOrNull()
 }

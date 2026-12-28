@@ -154,6 +154,14 @@ impl SshBackend {
     }
 
     async fn exec_command(&self, command: &str) -> Result<(i32, String, String), PiDeskError> {
+        self.exec_command_with_stdin(command, None).await
+    }
+
+    async fn exec_command_with_stdin(
+        &self,
+        command: &str,
+        stdin_data: Option<&[u8]>,
+    ) -> Result<(i32, String, String), PiDeskError> {
         let guard = self.session.lock().await;
         let handle = guard
             .as_ref()
@@ -169,6 +177,14 @@ impl SshBackend {
             .await
             .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
 
+        if let Some(bytes) = stdin_data {
+            channel
+                .data(bytes)
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+            let _ = channel.eof().await;
+        }
+
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code = 0_i32;
@@ -176,7 +192,7 @@ impl SshBackend {
         while let Some(msg) = channel.wait().await {
             match msg {
                 ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                ChannelMsg::ExtendedData { data, ext: 1 } => {
                     stderr.extend_from_slice(&data)
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
@@ -233,7 +249,7 @@ impl SshBackend {
                     }
                     stdout.extend_from_slice(&data);
                 }
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                ChannelMsg::ExtendedData { data, ext: 1 } => {
                     stderr.extend_from_slice(&data)
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
@@ -361,6 +377,7 @@ async fn try_ssh_agent_auth(
 fn validate_unit_name(unit: &str) -> Result<(), PiDeskError> {
     let trimmed = unit.trim();
     if trimmed.is_empty()
+        || trimmed.starts_with('-')
         || !trimmed
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@' | ':'))
@@ -370,6 +387,14 @@ fn validate_unit_name(unit: &str) -> Result<(), PiDeskError> {
         )));
     }
     Ok(())
+}
+
+fn validate_container_id(id: &str) -> Result<&str, PiDeskError> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+        return Err(PiDeskError::InvalidInput("Invalid container id".into()));
+    }
+    Ok(trimmed)
 }
 
 fn validate_remote_path(path: &str) -> Result<&str, PiDeskError> {
@@ -661,6 +686,9 @@ impl HostBackend for SshBackend {
     }
 
     async fn kill_process(&self, pid: u32, signal: ProcessSignal) -> Result<(), PiDeskError> {
+        if pid == 0 {
+            return Err(PiDeskError::InvalidInput("Refusing to signal PID 0".into()));
+        }
         let sig = match signal {
             ProcessSignal::SigTerm => "-TERM",
             ProcessSignal::SigKill => "-KILL",
@@ -719,33 +747,30 @@ fi
     }
 
     async fn inspect_container(&self, id: &str) -> Result<DockerContainerDetails, PiDeskError> {
-        if id.trim().is_empty() {
-            return Err(PiDeskError::InvalidInput("Empty container id".into()));
-        }
-        let cmd = format!("docker inspect {}", shell_escape_single(id));
+        let cid = validate_container_id(id)?;
+        let cmd = format!("docker inspect -- {}", shell_escape_single(cid));
         let out = self.exec_checked(&cmd).await?;
         parse_docker_inspect_detail_json(&out)
     }
 
     async fn container_action(&self, id: &str, action: ContainerAction) -> Result<(), PiDeskError> {
-        if id.trim().is_empty() {
-            return Err(PiDeskError::InvalidInput("Empty container id".into()));
-        }
+        let cid = validate_container_id(id)?;
         let verb = match action {
             ContainerAction::Start => "start",
             ContainerAction::Stop => "stop",
             ContainerAction::Restart => "restart",
         };
-        let cmd = format!("docker {verb} {}", shell_escape_single(id));
+        let cmd = format!("docker {verb} -- {}", shell_escape_single(cid));
         self.exec_checked(&cmd).await?;
         Ok(())
     }
 
     async fn fetch_container_logs(&self, id: &str, tail: u32) -> Result<Vec<LogLine>, PiDeskError> {
+        let cid = validate_container_id(id)?;
         let cmd = format!(
-            "docker logs --timestamps --tail {} {}",
+            "docker logs --timestamps --tail {} -- {}",
             tail,
-            shell_escape_single(id)
+            shell_escape_single(cid)
         );
         let (code, stdout, stderr) = self.exec_command(&cmd).await?;
         if code != 0 && stdout.is_empty() {
@@ -764,6 +789,7 @@ fi
         id: &str,
         tail: u32,
     ) -> Result<mpsc::Receiver<LogLine>, PiDeskError> {
+        let cid = validate_container_id(id)?.to_string();
         let mut channel = {
             let guard = self.session.lock().await;
             let handle = guard
@@ -776,9 +802,9 @@ fi
         };
 
         let cmd = format!(
-            "docker logs -f --timestamps --tail {} {}",
+            "docker logs -f --timestamps --tail {} -- {}",
             tail,
-            shell_escape_single(id)
+            shell_escape_single(&cid)
         );
         channel
             .exec(true, cmd)
@@ -811,7 +837,7 @@ fi
                                     }
                                 }
                             }
-                            ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                            ChannelMsg::ExtendedData { data, ext: 1 } => {
                                 stderr_buf.push_str(&String::from_utf8_lossy(&data));
                                 while let Some(pos) = stderr_buf.find('\n') {
                                     let line_str: String = stderr_buf.drain(..=pos).collect();
@@ -864,15 +890,15 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             ServiceAction::Disable => "disable",
         };
         let escaped_unit = shell_escape_single(unit.trim());
-        let cmd = if let Some(pw) = sudo_password {
-            format!(
-                "printf '%s\\n' {} | sudo -S systemctl {verb} {escaped_unit}",
-                shell_escape_single(pw)
-            )
+        let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
+            let stdin_payload = format!("{pw}\n");
+            let cmd = format!("sudo -S -p '' systemctl {verb} -- {escaped_unit}");
+            self.exec_command_with_stdin(&cmd, Some(stdin_payload.as_bytes()))
+                .await?
         } else {
-            format!("sudo -n systemctl {verb} {escaped_unit}")
+            let cmd = format!("sudo -n systemctl {verb} -- {escaped_unit}");
+            self.exec_command(&cmd).await?
         };
-        let (code, _stdout, stderr) = self.exec_command(&cmd).await?;
         if code != 0 {
             let lower = stderr.to_ascii_lowercase();
             if lower.contains("password") || lower.contains("sudo:") {
@@ -995,7 +1021,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             shell_escape_single(trimmed)
         };
         let cmd = format!(
-            "REAL=$(cd {target_expr} 2>/dev/null && pwd -P) || {{ echo 'Cannot open directory' >&2; exit 1; }}\n\
+            "REAL=$(cd -- {target_expr} 2>/dev/null && pwd -P) || {{ echo 'Cannot open directory' >&2; exit 1; }}\n\
              echo '===PWD==='\n\
              printf '%s\\n' \"$REAL\"\n\
              echo '===ENTRIES==='\n\
@@ -1016,7 +1042,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let p = validate_remote_path(path)?;
         let escaped = shell_escape_single(p);
         let size_out = self
-            .exec_checked(&format!("stat -c%s {escaped}"))
+            .exec_checked(&format!("stat -c%s -- {escaped}"))
             .await?;
         if let Ok(sz) = size_out.trim().parse::<u64>() {
             if sz > max_bytes {
@@ -1025,7 +1051,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
                 )));
             }
         }
-        self.exec_raw_bytes(&format!("cat {escaped}"), max_bytes)
+        self.exec_raw_bytes(&format!("cat -- {escaped}"), max_bytes)
             .await
     }
 
@@ -1063,7 +1089,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let mut exit_code = 0_i32;
         while let Some(msg) = channel.wait().await {
             match msg {
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                ChannelMsg::ExtendedData { data, ext: 1 } => {
                     stderr.extend_from_slice(&data)
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
@@ -1083,19 +1109,20 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
 
     async fn create_directory(&self, path: &str) -> Result<(), PiDeskError> {
         let p = validate_remote_path(path)?;
-        self.exec_checked(&format!("mkdir -p {}", shell_escape_single(p)))
+        self.exec_checked(&format!("mkdir -p -- {}", shell_escape_single(p)))
             .await?;
         Ok(())
     }
 
     async fn delete_path(&self, path: &str) -> Result<(), PiDeskError> {
         let p = validate_remote_path(path)?;
-        if matches!(p, "/" | "." | ".." | "~") {
+        let norm = p.trim_end_matches('/');
+        if norm.is_empty() || matches!(norm, "." | ".." | "~" | "/." | "/..") {
             return Err(PiDeskError::InvalidInput(
                 "Refusing to delete protected root or relative path".into(),
             ));
         }
-        self.exec_checked(&format!("rm -rf {}", shell_escape_single(p)))
+        self.exec_checked(&format!("rm -rf -- {}", shell_escape_single(p)))
             .await?;
         Ok(())
     }
@@ -1130,15 +1157,15 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             return Ok(());
         }
 
-        let sudo_cmd = if let Some(pw) = sudo_password {
-            format!(
-                "printf '%s\\n' {} | sudo -S pinctrl set {bcm_gpio} {args}",
-                shell_escape_single(pw)
-            )
+        let (scode, _sout, sstderr) = if let Some(pw) = sudo_password {
+            let stdin_payload = format!("{pw}\n");
+            let sudo_cmd = format!("sudo -S -p '' pinctrl set {bcm_gpio} {args}");
+            self.exec_command_with_stdin(&sudo_cmd, Some(stdin_payload.as_bytes()))
+                .await?
         } else {
-            format!("sudo -n pinctrl set {bcm_gpio} {args}")
+            let sudo_cmd = format!("sudo -n pinctrl set {bcm_gpio} {args}");
+            self.exec_command(&sudo_cmd).await?
         };
-        let (scode, _sout, sstderr) = self.exec_command(&sudo_cmd).await?;
         if scode != 0 {
             let lower = format!("{stderr} {sstderr}").to_ascii_lowercase();
             if lower.contains("password") || lower.contains("sudo:") || lower.contains("permission")
@@ -1162,12 +1189,15 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             SystemAction::Reboot => "reboot",
             SystemAction::Shutdown => "poweroff",
         };
-        let cmd = if let Some(pw) = sudo_password {
-            format!("printf '%s\\n' {} | sudo -S systemctl {target}", shell_escape_single(pw))
+        let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
+            let stdin_payload = format!("{pw}\n");
+            let cmd = format!("sudo -S -p '' systemctl {target}");
+            self.exec_command_with_stdin(&cmd, Some(stdin_payload.as_bytes()))
+                .await?
         } else {
-            format!("sudo -n systemctl {target}")
+            let cmd = format!("sudo -n systemctl {target}");
+            self.exec_command(&cmd).await?
         };
-        let (code, _stdout, stderr) = self.exec_command(&cmd).await?;
         if code != 0 {
             if stderr.to_ascii_lowercase().contains("password") {
                 return Err(PiDeskError::SudoRequired(target.into()));
