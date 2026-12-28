@@ -1,10 +1,10 @@
 use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::Aes256Gcm;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use pbkdf2::pbkdf2_hmac;
 use pidesk_domain::{HostProfile, PiDeskError};
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
@@ -45,7 +45,7 @@ pub fn export_hosts_encrypted(hosts: &[HostProfile], passphrase: &str) -> Result
 
     let mut salt = [0_u8; 16];
     let mut nonce_bytes = [0_u8; 12];
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     rng.fill_bytes(&mut salt);
     rng.fill_bytes(&mut nonce_bytes);
 
@@ -55,7 +55,7 @@ pub fn export_hosts_encrypted(hosts: &[HostProfile], passphrase: &str) -> Result
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| PiDeskError::InvalidInput(format!("Cipher init error: {e}")))?;
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_ref())
+        .encrypt(&nonce_bytes.into(), plaintext.as_ref())
         .map_err(|e| PiDeskError::InvalidInput(format!("Encryption failed: {e}")))?;
 
     let envelope = EncryptedEnvelope {
@@ -121,9 +121,9 @@ pub fn import_hosts_encrypted(
     if salt.len() < 16 {
         return Err(PiDeskError::InvalidInput("Invalid salt length".into()));
     }
-    if nonce_bytes.len() != 12 {
-        return Err(PiDeskError::InvalidInput("Invalid AES-GCM nonce length".into()));
-    }
+    let nonce_arr: [u8; 12] = nonce_bytes
+        .try_into()
+        .map_err(|_| PiDeskError::InvalidInput("Invalid AES-GCM nonce length".into()))?;
 
     let mut key = [0_u8; 32];
     pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, envelope.iter, &mut key);
@@ -131,7 +131,7 @@ pub fn import_hosts_encrypted(
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| PiDeskError::InvalidInput(format!("Cipher init error: {e}")))?;
     let plaintext = cipher
-        .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_ref())
+        .decrypt(&nonce_arr.into(), ciphertext.as_ref())
         .map_err(|_| {
             PiDeskError::AuthenticationFailed("Wrong passphrase or corrupted export data".into())
         })?;

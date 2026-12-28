@@ -5,16 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 async-trait.workspace = true
-base64 = "0.22"
-hmac = "0.12"
-pbkdf2 = { version = "0.12", features = ["hmac"] }
+base64 = "0.23"
+hmac = "0.13"
+pbkdf2 = { version = "0.13", features = ["hmac"] }
 pidesk-domain = { path = "../pidesk-domain" }
-rand = "0.8"
+rand = "0.10"
 russh = "0.67"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 tokio.workspace = true

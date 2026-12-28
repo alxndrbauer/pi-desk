@@ -6,7 +6,11 @@ plugins {
 
 android {
   namespace = "dev.pidesk.app"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) {
+      minorApiLevel = 1
+    }
+  }
 
   val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0"
   val pideskVersionCode = (findProperty("pideskVersionCode") as String?)?.toIntOrNull() ?: 1
