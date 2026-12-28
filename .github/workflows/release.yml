@@ -36,7 +36,7 @@ jobs:
           java-version: 17
       - name: Accept Android SDK Licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build Debug APK
         working-directory: apps/android
         run: ./gradlew assembleDebug
