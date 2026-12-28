@@ -40,13 +40,14 @@
       <a class="brand" href="#top" aria-label="Pi-Desk Home">
         <img src="./favicon.svg" alt="" width="28" height="28">
         <span>Pi-Desk</span>
-        <span class="badge-pill">v0.1.0-beta.1 · MPL-2.0</span>
+        <span class="badge-pill">v0.1.0-beta.2 · MPL-2.0</span>
       </a>
 
       <nav class="main-nav" aria-label="Primary">
         <a href="#features" data-i18n="nav.features">Features</a>
         <a href="#security" data-i18n="nav.security">Sicherheit</a>
-        <a href="#quickstart" data-i18n="nav.start">Start</a>
+        <a href="#download" data-i18n="nav.download">Download</a>
+        <a href="#quickstart" data-i18n="nav.start">Build</a>
         <a href="#faq" data-i18n="nav.faq">FAQ</a>
       </nav>
 
@@ -76,7 +77,7 @@
             Pi-Desk verbindet einen schnellen Rust-Core mit nativen Apps für macOS (SwiftUI) und Android (Jetpack Compose). Live-Metriken, Docker, systemd, SSH-Terminal, Dateibrowser und 40-Pin GPIO laufen komplett ohne Cloud.
           </p>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="https://github.com/alxndrbauer/pi-desk/releases" target="_blank" rel="noopener noreferrer" data-i18n="hero.cta_primary">Beta herunterladen</a>
+            <a class="btn btn-primary" href="#download" data-i18n="hero.cta_primary">Beta herunterladen</a>
             <a class="btn btn-secondary" href="#security" data-i18n="hero.cta_secondary">Sicherheitsmodell</a>
           </div>
           <ul class="platform-pills" aria-label="Platforms">
@@ -242,20 +243,57 @@ temp=51.2'C
       </div>
     </section>
 
-    <section id="quickstart" class="section">
+    <section id="download" class="section">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="start.title">Schnellstart &amp; Build</h2>
+          <h2 data-i18n="dl.title">Download &amp; Installation</h2>
+          <p data-i18n="dl.sub">Fertige Beta-Builds für macOS, Android und den optionalen Pi-Agent.</p>
+        </div>
+
+        <div class="cards-grid cols-3">
+          <article class="card reveal">
+            <h3 data-i18n="dl.mac.t">macOS (Apple Silicon)</h3>
+            <p data-i18n="dl.mac.d">Installiere über Homebrew (alxndrbauer/tap/pi-desk@beta) oder lade Pi-Desk-macos-arm64.zip von GitHub Releases. Mit --no-quarantine oder xattr -cr umgehst du den Gatekeeper-Hinweis der Ad-hoc-Signatur.</p>
+            <p style="margin-top:12px;"><a class="btn btn-sm btn-outline" href="https://github.com/alxndrbauer/homebrew-tap" target="_blank" rel="noopener noreferrer" data-i18n="dl.mac.cta">Homebrew Tap</a></p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="dl.android.t">Android (APK)</h3>
+            <p data-i18n="dl.android.d">Lade Pi-Desk-android-release.apk (mit Update-Check) oder Pi-Desk-android-fdroid-release.apk (für F-Droid / IzzyOnDroid ohne Update-Check) herunter. Signatur SHA-256: a665cf98…0eaf23.</p>
+            <p style="margin-top:12px;"><a class="btn btn-sm btn-outline" href="https://github.com/alxndrbauer/pi-desk/releases" target="_blank" rel="noopener noreferrer" data-i18n="dl.android.cta">GitHub Releases</a></p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="dl.agent.t">Pi-Agent &amp; Prüfung</h3>
+            <p data-i18n="dl.agent.d">Für 7-Tage-Historie auf dem Pi liegen pidesk-agent-linux-aarch64.tar.gz und install-pidesk-agent.sh bereit. Alle Downloads lassen sich über SHA256SUMS.txt und gh attestation verify prüfen.</p>
+            <p style="margin-top:12px;"><a class="btn btn-sm btn-outline" href="https://github.com/alxndrbauer/pi-desk/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="dl.agent.cta">Alle Assets</a></p>
+          </article>
+        </div>
+
+        <div class="quickstart-grid" style="margin-top:16px;">
+          <div class="code-card">
+            <div class="code-head">
+              <span data-i18n="dl.brew_label">macOS Homebrew (Beta)</span>
+              <button type="button" class="copy-btn" data-copy="brew tap alxndrbauer/tap &amp;&amp; brew install --cask --no-quarantine alxndrbauer/tap/pi-desk@beta" data-i18n="btn.copy">Kopieren</button>
+            </div>
+            <pre><code>brew tap alxndrbauer/tap &amp;&amp; brew install --cask --no-quarantine alxndrbauer/tap/pi-desk@beta</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="start.title">Build aus dem Quellcode</h2>
           <p data-i18n="start.sub">Direkt aus dem Monorepo bauen oder den Demo-Pi-5-Simulator ohne Hardware testen.</p>
         </div>
 
         <div class="quickstart-grid">
           <div class="code-card">
             <div class="code-head">
-              <span>macOS App (.app Bundle)</span>
-              <button type="button" class="copy-btn" data-copy="./scripts/build-macos-app.sh &amp;&amp; open dist/Pi-Desk.app" data-i18n="btn.copy">Kopieren</button>
+              <span>macOS Dev Build (.app Bundle)</span>
+              <button type="button" class="copy-btn" data-copy="./scripts/build-macos-app.sh --dev &amp;&amp; open &quot;dist/Pi-Desk Dev.app&quot;" data-i18n="btn.copy">Kopieren</button>
             </div>
-            <pre><code>./scripts/build-macos-app.sh &amp;&amp; open dist/Pi-Desk.app</code></pre>
+            <pre><code>./scripts/build-macos-app.sh --dev &amp;&amp; open "dist/Pi-Desk Dev.app"</code></pre>
           </div>
 
           <div class="code-card">
@@ -277,7 +315,7 @@ temp=51.2'C
       </div>
     </section>
 
-    <section id="faq" class="section section-alt">
+    <section id="faq" class="section">
       <div class="container faq-wrap">
         <section class="accordion" aria-labelledby="faq-heading">
           <h2 id="faq-heading" data-i18n="faq.title">Häufige Fragen</h2>

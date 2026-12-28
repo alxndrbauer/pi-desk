@@ -1,0 +1,4 @@
+Beta 2 (v0.1.0-beta.2):
+- Fix Android SSH connection setup (background thread, 12s timeout, .local resolution)
+- Add private key file picker and paste option for SSH key auth
+- Add connecting indicator, error banner retry, and F-Droid build flavor

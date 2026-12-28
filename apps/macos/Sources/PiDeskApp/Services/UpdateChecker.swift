@@ -10,7 +10,7 @@ enum UpdateChecker {
     private static let allowedReleasePrefix = "https://github.com/alxndrbauer/pi-desk/releases/"
 
     static var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0-beta.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0-beta.2"
     }
 
     static func isNewer(_ remote: String, than current: String) -> Bool {

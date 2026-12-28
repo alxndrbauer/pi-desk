@@ -6,7 +6,7 @@
 
 Pi-Desk is an open-source, local-first management suite for Raspberry Pi and Linux servers. It combines a shared Rust core (`pidesk-core`) and UniFFI bindings with native apps for macOS (SwiftUI and `MenuBarExtra`) and Android (Jetpack Compose Material 3).
 
-> **Public Beta (`v0.1.0-beta.1`)**: Pi-Desk is in active beta. Pre-built macOS, Android, and Pi-Agent artifacts are available under [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases). See [CHANGELOG.md](CHANGELOG.md) for release notes.
+> **Public Beta (`v0.1.0-beta.2`)**: Pi-Desk is in active beta. Pre-built macOS, Android, and Pi-Agent artifacts are available under [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases) and via Homebrew. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Features
 
@@ -43,13 +43,36 @@ pi-desk/
 └── docs/                # Architecture and release guides
 ```
 
-## Quick Start
+## Installation
 
-### Install via Homebrew (macOS)
+### macOS (Apple Silicon, macOS 14+)
+Install via [alxndrbauer/homebrew-tap](https://github.com/alxndrbauer/homebrew-tap):
+
 ```bash
 brew tap alxndrbauer/tap
 brew install --cask --no-quarantine alxndrbauer/tap/pi-desk@beta
 ```
+
+Or download `Pi-Desk-macos-arm64.zip` from [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases) and move `Pi-Desk.app` to `/Applications`. The app is ad-hoc signed without Apple notarization, so `--no-quarantine` (or running `xattr -cr /Applications/Pi-Desk.app` once) avoids the Gatekeeper block on first launch.
+
+### Android (Android 8.0+)
+Download an APK from [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases):
+- `Pi-Desk-android-release.apk` is the GitHub build with optional in-app update checks.
+- `Pi-Desk-android-fdroid-release.apk` is the F-Droid / IzzyOnDroid build without the update checker.
+
+Both APKs are signed with SHA-256 certificate fingerprint `a665cf98b52cd9f6a126a1f119a5d89b49d219b852a6a94e5d5041816a0eaf23`.
+
+### Optional Pi-Agent (Raspberry Pi / Linux)
+Download `pidesk-agent-linux-aarch64.tar.gz` (or `x86_64`) and `install-pidesk-agent.sh` from [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases) if you want 7-day metric history and threshold alerts.
+
+### Verify Downloads
+Compare checksums against `SHA256SUMS.txt` or verify build provenance with the GitHub CLI:
+
+```bash
+gh attestation verify Pi-Desk-macos-arm64.zip --owner alxndrbauer
+```
+
+## Build from Source
 
 ### 1. Rust Workspace Tests and Lints
 ```bash

@@ -1,0 +1,4 @@
+Beta 2 (v0.1.0-beta.2):
+- Android-SSH-Verbindung gefixt (Hintergrund-Thread, 12s Timeout, .local-Auflösung)
+- Dateiwähler und Textfeld für SSH-Private-Keys ergänzt
+- Ladeanzeige, Erneut-Button bei Fehlern und eigener F-Droid-Flavor
