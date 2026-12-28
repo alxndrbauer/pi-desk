@@ -1,9 +1,10 @@
 use pidesk_core::backends::{DemoPiBackend, SshBackend};
-use pidesk_core::parsers::parse_ssh_config;
+use pidesk_core::discovery::scan_lan_ssh_hosts;
+use pidesk_core::parsers::{parse_ssh_config, resolve_ssh_config_for_target};
 use pidesk_core::{HostBackend, RollingMetricsBuffer};
 use pidesk_domain::{
     AuthMethod, BackendCapabilities, ConnectionMode, ContainerAction, ContainerHealth,
-    ContainerMount, ContainerNetwork, ContainerState, DiskUsage, DockerContainer,
+    ContainerMount, ContainerNetwork, ContainerState, DiscoveredHost, DiskUsage, DockerContainer,
     DockerContainerDetails, HostProfile, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo,
     ProcessSignal, SystemAction, SystemMetrics, ThrottlingStatus,
 };
@@ -166,6 +167,49 @@ impl From<FfiHostProfile> for HostProfile {
 #[uniffi::export]
 pub fn parse_ssh_config_entries(content: String) -> Vec<FfiHostProfile> {
     parse_ssh_config(&content).into_iter().map(Into::into).collect()
+}
+
+/// Resolves SSH config settings for a given hostname or IP (including `Host *` defaults).
+#[uniffi::export]
+pub fn resolve_ssh_config_host(
+    content: String,
+    hostname: String,
+    ip: Option<String>,
+) -> Option<FfiHostProfile> {
+    resolve_ssh_config_for_target(&content, &hostname, ip.as_deref()).map(Into::into)
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDiscoveredHost {
+    pub name: String,
+    pub hostname: String,
+    pub ip: Option<String>,
+    pub port: u16,
+    pub service_type: String,
+}
+
+impl From<DiscoveredHost> for FfiDiscoveredHost {
+    fn from(d: DiscoveredHost) -> Self {
+        Self {
+            name: d.name,
+            hostname: d.hostname,
+            ip: d.ip,
+            port: d.port,
+            service_type: d.service_type,
+        }
+    }
+}
+
+/// Scans the active local `/24` subnet for hosts responding with an SSH banner on port 22.
+#[uniffi::export]
+pub fn scan_lan_ssh(timeout_ms: u64) -> Vec<FfiDiscoveredHost> {
+    let Ok(rt) = Runtime::new() else {
+        return vec![];
+    };
+    rt.block_on(scan_lan_ssh_hosts(22, timeout_ms))
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

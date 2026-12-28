@@ -737,19 +737,18 @@ pub fn parse_docker_inspect_detail_json(input: &str) -> Result<DockerContainerDe
     })
 }
 
-/// Parses an OpenSSH client config (`~/.ssh/config`) into [`HostProfile`] entries,
-/// skipping wildcard hosts (`*`, `?`).
-pub fn parse_ssh_config(input: &str) -> Vec<HostProfile> {
-    struct Block {
-        aliases: Vec<String>,
-        hostname: Option<String>,
-        user: Option<String>,
-        port: Option<u16>,
-        identity_file: Option<String>,
-    }
+#[derive(Debug, Clone)]
+struct SshConfigBlock {
+    aliases: Vec<String>,
+    hostname: Option<String>,
+    user: Option<String>,
+    port: Option<u16>,
+    identity_file: Option<String>,
+}
 
-    let mut blocks: Vec<Block> = Vec::new();
-    let mut current: Option<Block> = None;
+fn parse_ssh_config_blocks(input: &str) -> Vec<SshConfigBlock> {
+    let mut blocks: Vec<SshConfigBlock> = Vec::new();
+    let mut current: Option<SshConfigBlock> = None;
 
     for raw_line in input.lines() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
@@ -768,7 +767,7 @@ pub fn parse_ssh_config(input: &str) -> Vec<HostProfile> {
                 blocks.push(b);
             }
             let aliases: Vec<String> = val.split_whitespace().map(str::to_string).collect();
-            current = Some(Block {
+            current = Some(SshConfigBlock {
                 aliases,
                 hostname: None,
                 user: None,
@@ -792,21 +791,114 @@ pub fn parse_ssh_config(input: &str) -> Vec<HostProfile> {
     if let Some(b) = current {
         blocks.push(b);
     }
+    blocks
+}
 
-    let default_user = std::env::var("USER").unwrap_or_else(|_| "pi".into());
-    let mut out = Vec::new();
+fn ssh_pattern_matches(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_pi, mut star_ti) = (None, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            pi += 1;
+            star_ti = ti;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn ssh_host_line_matches(aliases: &[String], target: &str) -> bool {
+    let mut positive_match = false;
+    for pat in aliases {
+        if let Some(neg) = pat.strip_prefix('!') {
+            if ssh_pattern_matches(neg, target) {
+                return false;
+            }
+        } else if ssh_pattern_matches(pat, target) {
+            positive_match = true;
+        }
+    }
+    positive_match
+}
+
+fn is_concrete_ssh_alias(alias: &str) -> bool {
+    !alias.contains('*') && !alias.contains('?') && !alias.starts_with('!')
+}
+
+fn resolve_fields_for_target(
+    blocks: &[SshConfigBlock],
+    target: &str,
+) -> (Option<String>, Option<String>, Option<u16>, Option<String>, bool) {
+    let mut hostname = None;
+    let mut user = None;
+    let mut port = None;
+    let mut identity_file = None;
+    let mut any_match = false;
 
     for b in blocks {
+        if !ssh_host_line_matches(&b.aliases, target) {
+            continue;
+        }
+        any_match = true;
+        if hostname.is_none() {
+            hostname = b.hostname.clone();
+        }
+        if user.is_none() {
+            user = b.user.clone();
+        }
+        if port.is_none() {
+            port = b.port;
+        }
+        if identity_file.is_none() {
+            identity_file = b.identity_file.clone();
+        }
+    }
+
+    (hostname, user, port, identity_file, any_match)
+}
+
+/// Parses an OpenSSH client config (`~/.ssh/config`) into [`HostProfile`] entries,
+/// applying OpenSSH first-match-wins inheritance from wildcard blocks (such as `Host *`).
+pub fn parse_ssh_config(input: &str) -> Vec<HostProfile> {
+    let blocks = parse_ssh_config_blocks(input);
+    let default_user = std::env::var("USER").unwrap_or_else(|_| "pi".into());
+    let mut seen_aliases = std::collections::HashSet::new();
+    let mut out = Vec::new();
+
+    for b in &blocks {
         for alias in &b.aliases {
-            if alias.contains('*') || alias.contains('?') || alias.starts_with('!') {
+            if !is_concrete_ssh_alias(alias) {
                 continue;
             }
-            let hostname = b.hostname.clone().unwrap_or_else(|| alias.clone());
-            let username = b.user.clone().unwrap_or_else(|| default_user.clone());
-            let port = b.port.unwrap_or(22);
-            let auth_method = match &b.identity_file {
+            let key = alias.to_ascii_lowercase();
+            if !seen_aliases.insert(key) {
+                continue;
+            }
+
+            let (resolved_host, resolved_user, resolved_port, resolved_identity, _) =
+                resolve_fields_for_target(&blocks, alias);
+            let hostname = resolved_host.unwrap_or_else(|| alias.clone());
+            let username = resolved_user.unwrap_or_else(|| default_user.clone());
+            let port = resolved_port.unwrap_or(22);
+            let auth_method = match resolved_identity {
                 Some(path) => AuthMethod::SshKey {
-                    key_path: Some(path.clone()),
+                    key_path: Some(path),
                     has_passphrase: false,
                 },
                 None => AuthMethod::SshAgent,
@@ -825,6 +917,94 @@ pub fn parse_ssh_config(input: &str) -> Vec<HostProfile> {
         }
     }
     out
+}
+
+/// Resolves SSH config settings for a given target hostname or IP, checking concrete host entries
+/// first and falling back to matching wildcard blocks (such as `Host *`).
+pub fn resolve_ssh_config_for_target(
+    input: &str,
+    hostname: &str,
+    ip: Option<&str>,
+) -> Option<HostProfile> {
+    let entries = parse_ssh_config(input);
+    let trimmed_host = hostname.trim();
+    let stripped_local = trimmed_host
+        .strip_suffix(".local")
+        .or_else(|| trimmed_host.strip_suffix(".LOCAL"))
+        .unwrap_or(trimmed_host);
+
+    if let Some(matched) = entries.into_iter().find(|entry| {
+        (!trimmed_host.is_empty() && entry.hostname.eq_ignore_ascii_case(trimmed_host))
+            || ip.is_some_and(|ip_str| entry.hostname.eq_ignore_ascii_case(ip_str))
+            || (!trimmed_host.is_empty() && entry.name.eq_ignore_ascii_case(trimmed_host))
+            || (!stripped_local.is_empty() && entry.name.eq_ignore_ascii_case(stripped_local))
+    }) {
+        return Some(matched);
+    }
+
+    let blocks = parse_ssh_config_blocks(input);
+    let mut targets: Vec<&str> = Vec::new();
+    if !trimmed_host.is_empty() {
+        targets.push(trimmed_host);
+    }
+    if let Some(ip_str) = ip {
+        if !ip_str.trim().is_empty() {
+            targets.push(ip_str.trim());
+        }
+    }
+    if targets.is_empty() {
+        targets.push("");
+    }
+
+    let mut resolved_user = None;
+    let mut resolved_port = None;
+    let mut resolved_identity = None;
+    let mut any_match = false;
+
+    for target in targets {
+        let (_, user, port, identity, matched) = resolve_fields_for_target(&blocks, target);
+        if matched {
+            any_match = true;
+            if resolved_user.is_none() {
+                resolved_user = user;
+            }
+            if resolved_port.is_none() {
+                resolved_port = port;
+            }
+            if resolved_identity.is_none() {
+                resolved_identity = identity;
+            }
+        }
+    }
+
+    if !any_match {
+        return None;
+    }
+
+    let default_user = std::env::var("USER").unwrap_or_else(|_| "pi".into());
+    let display_host = if !trimmed_host.is_empty() {
+        trimmed_host.to_string()
+    } else {
+        ip.unwrap_or("").trim().to_string()
+    };
+    let auth_method = match resolved_identity {
+        Some(path) => AuthMethod::SshKey {
+            key_path: Some(path),
+            has_passphrase: false,
+        },
+        None => AuthMethod::SshAgent,
+    };
+
+    Some(HostProfile {
+        id: format!("ssh-cfg-resolved-{display_host}"),
+        name: display_host.clone(),
+        hostname: display_host,
+        port: resolved_port.unwrap_or(22),
+        username: resolved_user.unwrap_or(default_user),
+        mode: ConnectionMode::Ssh,
+        auth_method,
+        save_sudo_password: false,
+    })
 }
 
 /// Parses `docker logs --timestamps` lines into [`LogLine`] entries.
@@ -1021,5 +1201,70 @@ Host *
         assert_eq!(hosts[1].name, "pihole");
         assert_eq!(hosts[1].hostname, "pi4-pihole.local");
         assert_eq!(hosts[1].port, 22);
+    }
+
+    #[test]
+    fn inherits_wildcard_defaults_and_resolves_targets() {
+        let cfg = r#"
+Host pi
+    User abauer
+    Hostname 192.168.178.47
+    PreferredAuthentications publickey
+    IdentityFile ~/.ssh/id_rsa
+
+Host lab
+    Hostname 192.168.178.80
+
+Host *
+    User fallbackuser
+    IdentityFile ~/.ssh/id_rsa_global
+    Port 2200
+"#;
+        let hosts = parse_ssh_config(cfg);
+        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts[0].name, "pi");
+        assert_eq!(hosts[0].username, "abauer");
+        assert_eq!(hosts[0].port, 2200);
+        assert_eq!(
+            hosts[0].auth_method,
+            AuthMethod::SshKey {
+                key_path: Some("~/.ssh/id_rsa".into()),
+                has_passphrase: false
+            }
+        );
+        assert_eq!(hosts[1].name, "lab");
+        assert_eq!(hosts[1].username, "fallbackuser");
+        assert_eq!(hosts[1].port, 2200);
+        assert_eq!(
+            hosts[1].auth_method,
+            AuthMethod::SshKey {
+                key_path: Some("~/.ssh/id_rsa_global".into()),
+                has_passphrase: false
+            }
+        );
+
+        // Match concrete entry by IP (even when discovered via mDNS hostname)
+        let by_ip = resolve_ssh_config_for_target(cfg, "raspberrypi.local", Some("192.168.178.47"))
+            .unwrap();
+        assert_eq!(by_ip.name, "pi");
+        assert_eq!(by_ip.username, "abauer");
+        assert_eq!(by_ip.hostname, "192.168.178.47");
+
+        // Match concrete entry by alias
+        let by_alias = resolve_ssh_config_for_target(cfg, "pi", None).unwrap();
+        assert_eq!(by_alias.hostname, "192.168.178.47");
+
+        // Unknown LAN host falls back to Host * defaults
+        let fallback =
+            resolve_ssh_config_for_target(cfg, "otherpi.local", Some("192.168.178.99")).unwrap();
+        assert_eq!(fallback.username, "fallbackuser");
+        assert_eq!(fallback.port, 2200);
+        assert_eq!(
+            fallback.auth_method,
+            AuthMethod::SshKey {
+                key_path: Some("~/.ssh/id_rsa_global".into()),
+                has_passphrase: false
+            }
+        );
     }
 }

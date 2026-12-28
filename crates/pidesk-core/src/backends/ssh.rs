@@ -45,8 +45,11 @@ grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' || e
 
 #[derive(Clone)]
 struct ClientHandler {
+    hostnames: Vec<String>,
+    port: u16,
     expected_fingerprint: Option<String>,
     observed_fingerprint: Arc<Mutex<Option<(String, String)>>>,
+    known_hosts_changed_line: Arc<Mutex<Option<usize>>>,
 }
 
 impl client::Handler for ClientHandler {
@@ -71,15 +74,31 @@ impl client::Handler for ClientHandler {
                 )
             }
         };
-        let mut guard = self.observed_fingerprint.lock().await;
-        *guard = Some((fp.clone(), algo));
+        {
+            let mut guard = self.observed_fingerprint.lock().await;
+            *guard = Some((fp.clone(), algo));
+        }
 
         if let Some(expected) = &self.expected_fingerprint {
-            Ok(expected == &fp || expected == &b64)
-        } else {
-            // Strict TOFU: stop handshake so the UI can present the fingerprint to the user.
-            Ok(false)
+            return Ok(expected == &fp || expected == &b64);
         }
+
+        if let PublicKeyOrCertificate::PublicKey { key, .. } = server_public_key {
+            for candidate in &self.hostnames {
+                match russh::keys::known_hosts::check_known_hosts(candidate, self.port, key) {
+                    Ok(true) => return Ok(true),
+                    Err(russh::keys::Error::KeyChanged { line }) => {
+                        let mut changed = self.known_hosts_changed_line.lock().await;
+                        *changed = Some(line);
+                        return Ok(false);
+                    }
+                    Ok(false) | Err(_) => {}
+                }
+            }
+        }
+
+        // Strict TOFU: stop handshake so the UI can present the fingerprint to the user.
+        Ok(false)
     }
 }
 
@@ -213,6 +232,82 @@ fn expand_tilde(path: &str) -> String {
     path.to_string()
 }
 
+fn hash_alg_for_key(alg: russh::keys::Algorithm, rsa_hash: Option<HashAlg>) -> Option<HashAlg> {
+    match alg {
+        russh::keys::Algorithm::Rsa { .. } => rsa_hash,
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+async fn try_ssh_agent_auth(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+    preferred_key_path: Option<&str>,
+    rsa_hash: Option<HashAlg>,
+) -> bool {
+    use russh::keys::agent::client::AgentClient;
+    use russh::keys::agent::AgentIdentity;
+
+    let Ok(mut agent) = AgentClient::connect_env().await else {
+        return false;
+    };
+    let Ok(identities) = agent.request_identities().await else {
+        return false;
+    };
+
+    let mut pubkeys: Vec<russh::keys::PublicKey> = identities
+        .into_iter()
+        .filter_map(|id| match id {
+            AgentIdentity::PublicKey { key, .. } => Some(key),
+            AgentIdentity::Certificate { .. } => None,
+        })
+        .collect();
+
+    if pubkeys.is_empty() {
+        return false;
+    }
+
+    if let Some(raw_path) = preferred_key_path {
+        let expanded = expand_tilde(raw_path);
+        let pub_path = if expanded.ends_with(".pub") {
+            expanded
+        } else {
+            format!("{expanded}.pub")
+        };
+        let Ok(preferred) = russh::keys::load_public_key(&pub_path) else {
+            return false;
+        };
+        pubkeys.retain(|k| k.key_data() == preferred.key_data());
+        if pubkeys.is_empty() {
+            return false;
+        }
+    }
+
+    for pubkey in pubkeys {
+        let hash_alg = hash_alg_for_key(pubkey.algorithm(), rsa_hash);
+        if let Ok(res) = handle
+            .authenticate_publickey_with(username, pubkey, hash_alg, &mut agent)
+            .await
+        {
+            if res.success() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(unix))]
+async fn try_ssh_agent_auth(
+    _handle: &mut client::Handle<ClientHandler>,
+    _username: &str,
+    _preferred_key_path: Option<&str>,
+    _rsa_hash: Option<HashAlg>,
+) -> bool {
+    false
+}
+
 fn shell_escape_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
@@ -232,17 +327,39 @@ impl HostBackend for SshBackend {
 
     async fn connect(&self) -> Result<(), PiDeskError> {
         let config = Arc::new(client::Config::default());
+        let addr = format!("{}:{}", self.profile.hostname, self.profile.port);
+
+        let mut hostnames = vec![self.profile.hostname.clone()];
+        if let Ok(resolved) = tokio::net::lookup_host(&addr).await {
+            for sock_addr in resolved {
+                let ip = sock_addr.ip().to_string();
+                if !hostnames.iter().any(|h| h.eq_ignore_ascii_case(&ip)) {
+                    hostnames.push(ip);
+                }
+            }
+        }
+
         let observed = Arc::new(Mutex::new(None));
+        let known_hosts_changed_line = Arc::new(Mutex::new(None));
         let handler = ClientHandler {
+            hostnames,
+            port: self.profile.port,
             expected_fingerprint: self.expected_fingerprint.clone(),
             observed_fingerprint: observed.clone(),
+            known_hosts_changed_line: known_hosts_changed_line.clone(),
         };
 
-        let addr = format!("{}:{}", self.profile.hostname, self.profile.port);
         let mut handle = match client::connect(config, addr, handler).await {
             Ok(h) => h,
             Err(e) => {
                 if let Some((fp, algo)) = observed.lock().await.clone() {
+                    if let Some(line) = *known_hosts_changed_line.lock().await {
+                        return Err(PiDeskError::HostKeyChanged {
+                            expected_fingerprint: format!("~/.ssh/known_hosts line {line}"),
+                            actual_fingerprint: fp,
+                            algorithm: algo,
+                        });
+                    }
                     match &self.expected_fingerprint {
                         None => {
                             return Err(PiDeskError::HostKeyUnknown {
@@ -264,6 +381,11 @@ impl HostBackend for SshBackend {
             }
         };
 
+        let rsa_hash: Option<HashAlg> = match handle.best_supported_rsa_hash().await {
+            Ok(Some(alg)) => alg,
+            _ => Some(HashAlg::Sha256),
+        };
+
         let auth_ok = match &self.profile.auth_method {
             AuthMethod::Password => {
                 let pw = self.secret.as_deref().ok_or_else(|| {
@@ -280,35 +402,74 @@ impl HostBackend for SshBackend {
                     PiDeskError::AuthenticationFailed("SSH key path missing".into())
                 })?;
                 let path = expand_tilde(raw_path);
-                let key = russh::keys::load_secret_key(&path, self.secret.as_deref())
-                    .map_err(|e| PiDeskError::AuthenticationFailed(e.to_string()))?;
-                let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-                handle
-                    .authenticate_publickey(&self.profile.username, key_with_alg)
-                    .await
-                    .map_err(|e| PiDeskError::AuthenticationFailed(e.to_string()))?
-                    .success()
-            }
-            AuthMethod::SshAgent => {
+                let mut direct_err: Option<String> = None;
                 let mut authed = false;
-                for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"] {
-                    let expanded = expand_tilde(candidate);
-                    if let Ok(key) = russh::keys::load_secret_key(&expanded, self.secret.as_deref()) {
-                        let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), None);
-                        if let Ok(res) = handle
+
+                match russh::keys::load_secret_key(&path, self.secret.as_deref()) {
+                    Ok(key) => {
+                        let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
+                        let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                        match handle
                             .authenticate_publickey(&self.profile.username, key_with_alg)
                             .await
                         {
-                            if res.success() {
-                                authed = true;
-                                break;
+                            Ok(res) if res.success() => authed = true,
+                            Ok(_) => direct_err = Some("SSH server rejected key".into()),
+                            Err(e) => direct_err = Some(e.to_string()),
+                        }
+                    }
+                    Err(e) => {
+                        direct_err = Some(e.to_string());
+                    }
+                }
+
+                if !authed {
+                    authed = try_ssh_agent_auth(
+                        &mut handle,
+                        &self.profile.username,
+                        Some(&path),
+                        rsa_hash,
+                    )
+                    .await;
+                }
+
+                if !authed {
+                    let msg = match direct_err {
+                        Some(err) => format!("{err} (ssh-agent also tried)"),
+                        None => "SSH key authentication failed".into(),
+                    };
+                    return Err(PiDeskError::AuthenticationFailed(msg));
+                }
+                true
+            }
+            AuthMethod::SshAgent => {
+                let mut authed =
+                    try_ssh_agent_auth(&mut handle, &self.profile.username, None, rsa_hash).await;
+
+                if !authed {
+                    for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"] {
+                        let expanded = expand_tilde(candidate);
+                        if let Ok(key) =
+                            russh::keys::load_secret_key(&expanded, self.secret.as_deref())
+                        {
+                            let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
+                            let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                            if let Ok(res) = handle
+                                .authenticate_publickey(&self.profile.username, key_with_alg)
+                                .await
+                            {
+                                if res.success() {
+                                    authed = true;
+                                    break;
+                                }
                             }
                         }
                     }
                 }
+
                 if !authed {
                     return Err(PiDeskError::AuthenticationFailed(
-                        "No default unencrypted SSH key (~/.ssh/id_ed25519, ~/.ssh/id_rsa) accepted"
+                        "ssh-agent and default SSH keys (~/.ssh/id_ed25519, ~/.ssh/id_rsa) failed"
                             .into(),
                     ));
                 }

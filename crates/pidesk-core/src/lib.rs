@@ -2,6 +2,7 @@
 
 pub mod backend;
 pub mod backends;
+pub mod discovery;
 pub mod parsers;
 pub mod ring_buffer;
 

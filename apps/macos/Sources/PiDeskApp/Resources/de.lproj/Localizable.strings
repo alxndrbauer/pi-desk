@@ -48,5 +48,18 @@
 "sudo.title" = "Sudo-Passwort erforderlich";
 "sudo.save" = "Sudo-Passwort im Schlüsselbund speichern";
 "sudo.run" = "Ausführen";
+"discovery.scan" = "LAN scannen";
+"discovery.scanning" = "Suche im Netzwerk...";
+"discovery.empty" = "Noch keine Geräte gefunden";
+"ssh_config.prompt.message" = "~/.ssh/config gefunden – gespeicherte SSH-Hosts importieren und beim Hinzufügen vorausfüllen?";
+"ssh_config.prompt.allow" = "Importieren";
+"ssh_config.prompt.decline" = "Nicht jetzt";
+"docker.all_containers" = "Alle Container";
+"docker.search" = "Container filtern...";
+"docker.live" = "Live";
+"docker.paused" = "Pausiert";
+"docker.lines" = "Zeilen";
+"docker.no_logs" = "Noch keine Log-Einträge";
+"docker.lifecycle" = "Status & Laufzeit";
 
 

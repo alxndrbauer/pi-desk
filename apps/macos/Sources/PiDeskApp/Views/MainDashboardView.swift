@@ -5,107 +5,168 @@ struct MainDashboardView: View {
     @Bindable var appState: AppState
     @ViewState private var confirmReboot = false
 
+    private var runningContainersCount: Int {
+        appState.containers.filter { $0.state == .running }.count
+    }
+
+    private var unsavedDiscoveredHosts: [DiscoveredLanHost] {
+        appState.bonjour.discoveredHosts.filter { found in
+            !appState.hosts.contains { saved in
+                saved.hostname.caseInsensitiveCompare(found.hostname) == .orderedSame
+                    || (found.ip != nil && saved.hostname.caseInsensitiveCompare(found.ip!) == .orderedSame)
+                    || saved.name.caseInsensitiveCompare(found.name) == .orderedSame
+            }
+        }
+    }
+
     var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(
-                get: { appState.selectedHostId },
-                set: { if let id = $0 { appState.selectHost(id) } }
-            )) {
-                Section(L("sidebar.hosts")) {
-                    ForEach(appState.hosts) { host in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(host.name)
-                                    .font(.headline)
-                                Text(host.hostname)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if host.isDemo {
-                                Text("DEMO")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.blue.opacity(0.15), in: Capsule())
-                                    .foregroundStyle(.blue)
+        HStack(spacing: 0) {
+            // Left Frosted Sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                SidebarBrandHeader(appState: appState)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        // Saved Hosts
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L("sidebar.hosts"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+
+                            ForEach(appState.hosts) { host in
+                                SavedHostCard(
+                                    host: host,
+                                    isSelected: appState.selectedHostId == host.id,
+                                    metrics: appState.selectedHostId == host.id ? appState.currentMetrics : nil,
+                                    onSelect: { appState.selectHost(host.id) },
+                                    onDelete: { appState.removeHost(host.id) }
+                                )
                             }
                         }
-                        .tag(host.id)
-                        .contextMenu {
-                            if !host.isDemo {
-                                Button(L("action.delete_host"), role: .destructive) {
-                                    appState.removeHost(host.id)
+
+                        // LAN Discovered (always visible)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(L("sidebar.discovered"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if appState.bonjour.isScanningLan {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Button {
+                                        appState.bonjour.scanLanSsh()
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.caption)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(Color.accentColor)
+                                    .help(L("discovery.scan"))
+                                }
+                            }
+                            .padding(.horizontal, 6)
+
+                            if unsavedDiscoveredHosts.isEmpty && !appState.bonjour.isScanningLan {
+                                Text(L("discovery.empty"))
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                            } else {
+                                ForEach(unsavedDiscoveredHosts) { found in
+                                    DiscoveredHostRow(found: found) {
+                                        appState.prepareAddHost(
+                                            name: found.name,
+                                            hostname: found.hostname,
+                                            ip: found.ip,
+                                            port: found.port
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
 
-                if !appState.bonjour.discoveredHosts.isEmpty {
-                    Section(L("sidebar.discovered")) {
-                        ForEach(appState.bonjour.discoveredHosts) { found in
-                            DiscoveredHostRow(found: found) {
-                                appState.prefillName = found.name
-                                appState.prefillHostname = found.hostname
-                                appState.showAddHostSheet = true
-                            }
-                        }
-                    }
-                }
-
-                Section(L("sidebar.views")) {
-                    ForEach(DashboardSection.allCases) { section in
-                        Button {
-                            appState.selectedSection = section
-                        } label: {
-                            Label(section.localizedTitle, systemImage: section.systemImage)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 2)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(appState.selectedSection == section ? .primary : .secondary)
-                        .fontWeight(appState.selectedSection == section ? .semibold : .regular)
-                    }
-                }
-
-                Section(L("sidebar.roadmap")) {
+                // Compact v2+ Roadmap Strip
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("sidebar.roadmap"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                     Text(L("sidebar.roadmap.items"))
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.03))
             }
-            .listStyle(.sidebar)
-            .toolbar {
-                ToolbarItemGroup {
-                    Button {
-                        appState.prefillName = ""
-                        appState.prefillHostname = ""
-                        appState.showAddHostSheet = true
-                    } label: {
-                        Label(L("action.add_host"), systemImage: "plus")
-                    }
-                    Button {
-                        appState.importFromSshConfig()
-                    } label: {
-                        Label(L("action.import_ssh"), systemImage: "doc.text.magnifyingglass")
-                    }
-                }
-            }
-        } detail: {
+            .frame(width: 264)
+            .background(PiPalette.sidebar)
+
+            Rectangle()
+                .fill(PiPalette.border)
+                .frame(width: 1)
+
+            // Right Main Workspace
             VStack(spacing: 0) {
+                WorkspaceTopBar(
+                    appState: appState,
+                    runningContainersCount: runningContainersCount,
+                    onConfirmReboot: { confirmReboot = true }
+                )
+
+                Rectangle()
+                    .fill(PiPalette.border)
+                    .frame(height: 1)
+
+                if appState.showSshConfigPrompt {
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(L("ssh_config.prompt.message"))
+                            .font(.callout)
+                        Spacer()
+                        Button(L("ssh_config.prompt.decline")) {
+                            appState.declineSshConfigAccess()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Button(L("ssh_config.prompt.allow")) {
+                            appState.approveSshConfigAccess()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(Color.accentColor.opacity(0.08))
+
+                    Rectangle()
+                        .fill(PiPalette.border)
+                        .frame(height: 1)
+                }
+
                 if let err = appState.lastError {
-                    HStack {
+                    HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                         Text(err)
                             .font(.callout)
+                            .lineLimit(2)
                         Spacer()
                         Button("OK") { appState.lastError = nil }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(.orange.opacity(0.12))
+                    .background(Color.orange.opacity(0.12))
                 }
 
                 Group {
@@ -119,32 +180,17 @@ struct MainDashboardView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(PiPalette.canvas)
             }
-            .navigationTitle(appState.selectedHost?.name ?? "Pi-Desk")
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Picker(L("sidebar.views"), selection: $appState.selectedSection) {
-                        ForEach(DashboardSection.allCases) { section in
-                            Text(section.localizedTitle).tag(section)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Button(role: .destructive) {
-                        confirmReboot = true
-                    } label: {
-                        Label(L("action.reboot"), systemImage: "arrow.clockwise")
-                    }
-                }
+        }
+        .preferredColorScheme(appState.themePreference.colorScheme)
+        .alert(L("action.reboot"), isPresented: $confirmReboot) {
+            Button(L("action.reboot"), role: .destructive) {
+                appState.triggerSystemAction(.reboot)
             }
-            .alert(L("action.reboot"), isPresented: $confirmReboot) {
-                Button(L("action.reboot"), role: .destructive) {
-                    appState.triggerSystemAction(.reboot)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(appState.selectedHost?.hostname ?? "")
-            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(appState.selectedHost?.hostname ?? "")
         }
         .sheet(isPresented: $appState.showAddHostSheet) {
             AddHostSheet(appState: appState)
@@ -177,6 +223,208 @@ struct MainDashboardView: View {
                 }
             }
         }
+    }
+}
+
+private struct SidebarBrandHeader: View {
+    var appState: AppState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "cpu.fill")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+            Text("Pi-Desk")
+                .font(.headline.weight(.bold))
+            Spacer()
+            Button {
+                appState.importFromSshConfig()
+            } label: {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.callout)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(L("action.import_ssh"))
+
+            Button {
+                appState.prepareAddHost()
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .help(L("action.add_host"))
+        }
+        .padding(.top, 34) // Clear macOS traffic lights cleanly
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+    }
+}
+
+private struct SavedHostCard: View {
+    let host: SavedHost
+    let isSelected: Bool
+    let metrics: FfiSystemMetrics?
+    let onSelect: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                StatusDot(color: isSelected ? .green : .secondary.opacity(0.45), size: 7, glow: isSelected)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(host.name)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                        if host.isDemo {
+                            PillBadge(text: "DEMO", color: .blue)
+                        }
+                    }
+                    Text(host.hostname)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let m = metrics {
+                    Text(String(format: "%.0f%%", m.cpuTotalPercent))
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isSelected ? PiPalette.card : Color.clear,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(isSelected ? Color.accentColor.opacity(0.65) : PiPalette.border, lineWidth: isSelected ? 1.5 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !host.isDemo {
+                Button(L("action.delete_host"), role: .destructive, action: onDelete)
+            }
+        }
+    }
+}
+
+private struct DiscoveredHostRow: View {
+    let found: DiscoveredLanHost
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(found.name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    let hostLabel = found.ip.map { "\(found.hostname) (\($0))" } ?? found.hostname
+                    Text(hostLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(found.serviceType)
+                        .font(.caption2)
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "plus.circle")
+                    .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(Color.primary.opacity(0.15))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct WorkspaceTopBar: View {
+    @Bindable var appState: AppState
+    let runningContainersCount: Int
+    let onConfirmReboot: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    Text(appState.selectedHost?.name ?? "Pi-Desk")
+                        .font(.headline.weight(.semibold))
+                    if let m = appState.currentMetrics {
+                        PillBadge(text: m.architecture, color: .secondary)
+                    }
+                }
+                Text(appState.selectedHost?.hostname ?? "")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            FloatingTabBar(
+                selection: $appState.selectedSection,
+                processCount: appState.processes.count,
+                runningContainerCount: runningContainersCount
+            )
+
+            Spacer()
+
+            if let m = appState.currentMetrics {
+                HStack(spacing: 8) {
+                    StatusDot(color: .green, size: 6, glow: false)
+                    Text(String(format: "%.0f%%", m.cpuTotalPercent))
+                        .monospacedDigit()
+                    if let temp = m.socTempCelsius {
+                        Text("·")
+                            .foregroundStyle(.secondary)
+                        Text(String(format: "%.0f°C", temp))
+                            .monospacedDigit()
+                            .foregroundStyle(MetricThresholds.tempColor(Double(temp)))
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+            }
+
+            Button {
+                appState.cycleTheme()
+            } label: {
+                Image(systemName: appState.themePreference.systemImage)
+                    .font(.callout)
+                    .padding(6)
+                    .background(PiPalette.subSurface, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Theme: \(appState.themePreference.rawValue)")
+
+            Button(action: onConfirmReboot) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.callout)
+                    .padding(6)
+                    .background(PiPalette.subSurface, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(L("action.reboot"))
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(PiPalette.topBar)
     }
 }
 
@@ -213,27 +461,5 @@ private struct SudoPromptSheet: View {
         }
         .padding()
         .frame(width: 340)
-    }
-}
-
-private struct DiscoveredHostRow: View {
-    let found: DiscoveredLanHost
-    let onSelect: () -> Void
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(found.name)
-                    Text(found.hostname)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "plus.circle")
-                    .foregroundStyle(Color.accentColor)
-            }
-        }
-        .buttonStyle(.plain)
     }
 }

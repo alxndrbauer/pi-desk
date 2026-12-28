@@ -19,7 +19,8 @@ data class DiscoveredHost(
     val name: String,
     val hostname: String,
     val port: Int,
-    val serviceType: String
+    val serviceType: String,
+    val ip: String? = null
 )
 
 data class DiskUsage(

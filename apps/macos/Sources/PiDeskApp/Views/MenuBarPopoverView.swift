@@ -1,4 +1,5 @@
 import AppKit
+import Charts
 import SwiftUI
 
 struct MenuBarPopoverView: View {
@@ -8,48 +9,89 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                StatusDot(color: .green, size: 7, glow: true)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(appState.selectedHost?.name ?? "Pi-Desk")
                         .font(.headline)
                     Text(appState.selectedHost?.hostname ?? "")
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(appState.selectedHost?.isDemo == true ? L("status.demo") : L("status.online"))
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.green.opacity(0.15), in: Capsule())
-                    .foregroundStyle(.green)
+                PillBadge(
+                    text: appState.selectedHost?.isDemo == true ? L("status.demo") : L("status.online"),
+                    color: .green
+                )
+            }
+
+            if appState.history.count >= 2 {
+                Chart(Array(appState.history.suffix(30).enumerated()), id: \.offset) { idx, item in
+                    AreaMark(x: .value("t", idx), y: .value("CPU", item.cpuTotalPercent))
+                        .foregroundStyle(
+                            LinearGradient(colors: [Color.blue.opacity(0.28), Color.blue.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+                        )
+                    LineMark(x: .value("t", idx), y: .value("CPU", item.cpuTotalPercent))
+                        .foregroundStyle(.blue)
+                        .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                }
+                .chartYScale(domain: 0...100)
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .frame(height: 38)
+                .padding(8)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if let m = appState.currentMetrics {
-                HStack(spacing: 10) {
-                    MiniStat(label: "CPU", value: String(format: "%.0f%%", m.cpuTotalPercent))
-                    MiniStat(label: "Temp", value: m.socTempCelsius.map { String(format: "%.1f°C", $0) } ?? "—")
-                    MiniStat(label: "RAM", value: ByteCountFormatter.string(fromByteCount: Int64(m.ramUsedBytes), countStyle: .memory))
+                HStack(spacing: 8) {
+                    MiniStat(
+                        label: "CPU",
+                        value: String(format: "%.0f%%", m.cpuTotalPercent),
+                        color: MetricThresholds.cpuColor(Double(m.cpuTotalPercent))
+                    )
+                    MiniStat(
+                        label: "Temp",
+                        value: m.socTempCelsius.map { String(format: "%.1f°C", $0) } ?? "—",
+                        color: MetricThresholds.tempColor(Double(m.socTempCelsius ?? 50))
+                    )
+                    MiniStat(
+                        label: "RAM",
+                        value: ByteCountFormatter.string(fromByteCount: Int64(m.ramUsedBytes), countStyle: .memory),
+                        color: .purple
+                    )
                 }
             }
 
-            Divider()
+            Divider().opacity(0.4)
 
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(appState.hosts) { host in
                     Button {
                         appState.selectHost(host.id)
                     } label: {
-                        HStack {
-                            Image(systemName: host.id == appState.selectedHostId ? "checkmark.circle.fill" : "circle")
+                        HStack(spacing: 8) {
+                            StatusDot(color: host.id == appState.selectedHostId ? .green : .secondary.opacity(0.4), size: 6, glow: false)
                             Text(host.name)
+                                .font(.callout.weight(host.id == appState.selectedHostId ? .semibold : .regular))
                             Spacer()
+                            if host.id == appState.selectedHostId {
+                                Image(systemName: "checkmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            host.id == appState.selectedHostId ? Color.accentColor.opacity(0.12) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            Divider()
+            Divider().opacity(0.4)
 
             HStack {
                 Button(L("action.open_main")) {
@@ -68,13 +110,14 @@ struct MenuBarPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 300)
     }
 }
 
 private struct MiniStat: View {
     let label: String
     let value: String
+    let color: Color
 
     var body: some View {
         VStack(spacing: 2) {
@@ -83,9 +126,10 @@ private struct MiniStat: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.callout.monospacedDigit().weight(.semibold))
+                .foregroundStyle(color)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 7)
+        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

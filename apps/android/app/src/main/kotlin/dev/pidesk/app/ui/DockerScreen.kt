@@ -1,24 +1,36 @@
 package dev.pidesk.app.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,17 +48,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.pidesk.app.R
 import dev.pidesk.app.model.ContainerAction
 import dev.pidesk.app.model.ContainerHealth
@@ -55,8 +65,27 @@ import dev.pidesk.app.model.ContainerState
 import dev.pidesk.app.model.DockerContainer
 import dev.pidesk.app.model.DockerContainerDetails
 import dev.pidesk.app.model.LogLine
+import dev.pidesk.app.ui.components.GradientAreaSparkline
+import dev.pidesk.app.ui.components.MetadataTile
+import dev.pidesk.app.ui.components.PiCard
+import dev.pidesk.app.ui.components.PillBadge
+import dev.pidesk.app.ui.components.StatusDot
+import dev.pidesk.app.ui.components.formatBytesShort
+import dev.pidesk.app.ui.components.formatRateAuto
+import dev.pidesk.app.ui.theme.PiAmber
+import dev.pidesk.app.ui.theme.PiBlue
+import dev.pidesk.app.ui.theme.PiGreen
+import dev.pidesk.app.ui.theme.PiOrange
+import dev.pidesk.app.ui.theme.PiPurple
+import dev.pidesk.app.ui.theme.PiRed
+import dev.pidesk.app.ui.theme.PiTeal
+import dev.pidesk.app.ui.theme.TerminalBg
+import dev.pidesk.app.ui.theme.TerminalError
+import dev.pidesk.app.ui.theme.TerminalHeaderBg
+import dev.pidesk.app.ui.theme.TerminalText
+import dev.pidesk.app.ui.theme.TerminalTimestamp
+import dev.pidesk.app.ui.theme.TerminalWarn
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DockerScreen(
     containers: List<DockerContainer>,
@@ -69,151 +98,320 @@ fun DockerScreen(
     onSelectLogs: (id: String?) -> Unit,
     onTogglePause: () -> Unit
 ) {
+    var containerQuery by remember { mutableStateOf("") }
     var logFilter by remember { mutableStateOf("") }
-    var drawerTab by remember { mutableIntStateOf(0) }
+    var detailTab by remember { mutableIntStateOf(0) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(containers, key = { it.id }) { c ->
-                val history = containerHistory[c.id] ?: emptyList()
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(c.name, fontWeight = FontWeight.SemiBold)
-                                Text("${c.image} · ${c.statusText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            c.composeProject?.let { stack ->
-                                val label = c.composeService?.let { "$stack/$it" } ?: stack
-                                AssistChip(onClick = {}, label = { Text(label) })
-                            }
-                        }
+    if (selectedContainerId != null) {
+        BackHandler { onSelectLogs(null) }
+        val activeContainer = containers.firstOrNull { it.id == selectedContainerId }
+        DockerDetailScreen(
+            containerId = selectedContainerId,
+            container = activeContainer,
+            details = selectedDetails,
+            history = containerHistory[selectedContainerId] ?: emptyList(),
+            logs = logs,
+            logsPaused = logsPaused,
+            logFilter = logFilter,
+            detailTab = detailTab,
+            onLogFilterChange = { logFilter = it },
+            onDetailTabChange = { detailTab = it },
+            onBack = { onSelectLogs(null) },
+            onAction = { action -> onAction(selectedContainerId, action) },
+            onTogglePause = onTogglePause
+        )
+        return
+    }
 
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (c.health != ContainerHealth.NONE) {
-                                Text(
-                                    text = c.health.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (c.health == ContainerHealth.HEALTHY) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                )
-                            }
-                            c.restartCount?.takeIf { it > 0 }?.let { r ->
-                                Text("↻ $r", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                            }
-                            if (c.oomKilled) {
-                                Text("OOM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                            }
-                            c.pids?.takeIf { it > 0 }?.let { pids ->
-                                Text("PIDs $pids", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                            }
-                        }
+    val filteredContainers = remember(containers, containerQuery) {
+        val q = containerQuery.trim()
+        if (q.isEmpty()) containers
+        else containers.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.image.contains(q, ignoreCase = true) ||
+                (it.composeProject?.contains(q, ignoreCase = true) == true)
+        }
+    }
+    val runningCount = containers.count { it.state == ContainerState.RUNNING }
 
-                        // Compact CPU & RAM sparkline tiles
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MiniSparklineTile(
-                                title = "CPU",
-                                value = c.cpuPercent?.let { String.format("%.1f%%", it) } ?: "—",
-                                values = history.map { it.cpuPercent },
-                                min = 0f,
-                                max = 100f,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MiniSparklineTile(
-                                title = "RAM",
-                                value = c.memoryBytes?.let { formatBytes(it) } ?: "—",
-                                values = history.map { it.memoryPercent },
-                                min = 0f,
-                                max = 100f,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = containerQuery,
+                onValueChange = { containerQuery = it },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = { Text(stringResource(R.string.docker_search)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            PillBadge(
+                text = "$runningCount / ${containers.size}",
+                color = if (runningCount > 0) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (c.state == ContainerState.RUNNING) {
-                                OutlinedButton(onClick = { onAction(c.id, ContainerAction.RESTART) }) {
-                                    Text(stringResource(R.string.action_restart))
-                                }
-                                OutlinedButton(onClick = { onAction(c.id, ContainerAction.STOP) }) {
-                                    Text(stringResource(R.string.action_stop))
-                                }
-                            } else {
-                                OutlinedButton(onClick = { onAction(c.id, ContainerAction.START) }) {
-                                    Text(stringResource(R.string.action_start))
-                                }
-                            }
-                            Button(onClick = { onSelectLogs(c.id) }) {
-                                Text(stringResource(R.string.action_details_logs))
-                            }
-                        }
-                    }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(filteredContainers, key = { it.id }) { c ->
+                DockerContainerCard(
+                    container = c,
+                    history = containerHistory[c.id] ?: emptyList(),
+                    onAction = { action -> onAction(c.id, action) },
+                    onOpenDetails = { onSelectLogs(c.id) }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DockerContainerCard(
+    container: DockerContainer,
+    history: List<ContainerMetricPoint>,
+    onAction: (ContainerAction) -> Unit,
+    onOpenDetails: () -> Unit
+) {
+    val isRunning = container.state == ContainerState.RUNNING
+    PiCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                StatusDot(color = if (isRunning) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant, size = 9.dp)
+                Column {
+                    Text(container.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${container.image} · ${container.statusText}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        if (selectedContainerId != null) {
-            Surface(tonalElevation = 3.dp, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(selectedDetails?.name ?: selectedContainerId, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                        val clipboard = LocalClipboardManager.current
-                        Row {
-                            if (drawerTab == 1) {
-                                TextButton(onClick = {
-                                    val text = logs.joinToString("\n") { listOfNotNull(it.timestamp, it.message).joinToString(" ") }
-                                    clipboard.setText(AnnotatedString(text))
-                                }) { Text(stringResource(R.string.action_copy)) }
-                                TextButton(onClick = onTogglePause) { Text(if (logsPaused) "Resume" else "Pause") }
-                            }
-                            TextButton(onClick = { onSelectLogs(null) }) { Text("Close") }
-                        }
-                    }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            container.composeProject?.let { stack ->
+                val label = container.composeService?.let { "$stack/$it" } ?: stack
+                PillBadge(text = label, color = PiBlue)
+            }
+            HealthBadge(container.health)
+            container.restartCount?.takeIf { it > 0 }?.let { r ->
+                PillBadge(text = "↻ $r", color = PiOrange)
+            }
+            if (container.oomKilled) {
+                PillBadge(text = "OOM", color = PiRed)
+            }
+            container.pids?.takeIf { it > 0 }?.let { pids ->
+                PillBadge(text = "$pids PIDs", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
 
-                    PrimaryTabRow(selectedTabIndex = drawerTab) {
-                        Tab(selected = drawerTab == 0, onClick = { drawerTab = 0 }, text = { Text(stringResource(R.string.docker_metrics)) })
-                        Tab(selected = drawerTab == 1, onClick = { drawerTab = 1 }, text = { Text(stringResource(R.string.action_logs)) })
-                        Tab(selected = drawerTab == 2, onClick = { drawerTab = 2 }, text = { Text(stringResource(R.string.docker_details)) })
-                    }
+        val last = history.lastOrNull()
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiniSparklineTile(
+                title = "CPU",
+                value = container.cpuPercent?.let { String.format("%.1f%%", it) } ?: "—",
+                values = history.map { it.cpuPercent },
+                min = 0f,
+                max = 100f,
+                color = PiBlue,
+                modifier = Modifier.weight(1f)
+            )
+            MiniSparklineTile(
+                title = "RAM",
+                value = container.memoryBytes?.let { formatBytesShort(it) } ?: "—",
+                values = history.map { it.memoryPercent },
+                min = 0f,
+                max = 100f,
+                color = PiPurple,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val netValues = history.map { ((it.netRxPerSec + it.netTxPerSec) / 1024.0).toFloat() }
+            MiniSparklineTile(
+                title = "Net I/O",
+                value = last?.let { "↓${formatRateAuto(it.netRxPerSec)}" } ?: "—",
+                values = netValues,
+                min = 0f,
+                max = (netValues.maxOrNull() ?: 16f).coerceAtLeast(16f),
+                color = PiTeal,
+                modifier = Modifier.weight(1f)
+            )
+            val diskValues = history.map { ((it.blockReadPerSec + it.blockWritePerSec) / 1024.0).toFloat() }
+            MiniSparklineTile(
+                title = "Disk I/O",
+                value = last?.let { "R:${formatRateAuto(it.blockReadPerSec)}" } ?: "—",
+                values = diskValues,
+                min = 0f,
+                max = (diskValues.maxOrNull() ?: 16f).coerceAtLeast(16f),
+                color = PiOrange,
+                modifier = Modifier.weight(1f)
+            )
+        }
 
-                    when (drawerTab) {
-                        0 -> ContainerMetricsChartsPanel(
-                            container = containers.firstOrNull { it.id == selectedContainerId },
-                            history = containerHistory[selectedContainerId] ?: emptyList()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isRunning) {
+                OutlinedButton(onClick = { onAction(ContainerAction.RESTART) }) {
+                    Text(stringResource(R.string.action_restart))
+                }
+                OutlinedButton(onClick = { onAction(ContainerAction.STOP) }) {
+                    Text(stringResource(R.string.action_stop), color = PiRed)
+                }
+            } else {
+                OutlinedButton(onClick = { onAction(ContainerAction.START) }) {
+                    Text(stringResource(R.string.action_start))
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Button(onClick = onOpenDetails) {
+                Text(stringResource(R.string.action_details_logs))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DockerDetailScreen(
+    containerId: String,
+    container: DockerContainer?,
+    details: DockerContainerDetails?,
+    history: List<ContainerMetricPoint>,
+    logs: List<LogLine>,
+    logsPaused: Boolean,
+    logFilter: String,
+    detailTab: Int,
+    onLogFilterChange: (String) -> Unit,
+    onDetailTabChange: (Int) -> Unit,
+    onBack: () -> Unit,
+    onAction: (ContainerAction) -> Unit,
+    onTogglePause: () -> Unit
+) {
+    val isRunning = container?.state == ContainerState.RUNNING
+    val displayName = container?.name ?: details?.name ?: containerId
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Breadcrumb & Container Header
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.docker_all_containers))
+                    }
+                    StatusDot(color = if (isRunning) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant, size = 9.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        1 -> {
-                            OutlinedTextField(
-                                value = logFilter,
-                                onValueChange = { logFilter = it },
-                                placeholder = { Text(stringResource(R.string.search_logs)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            val filtered = if (logFilter.isBlank()) logs else logs.filter { it.message.contains(logFilter, ignoreCase = true) }
-                            val listState = rememberLazyListState()
-                            LaunchedEffect(filtered.size, logsPaused) {
-                                if (!logsPaused && filtered.isNotEmpty()) {
-                                    listState.animateScrollToItem(filtered.size - 1)
-                                }
-                            }
-                            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().heightIn(max = 170.dp)) {
-                                items(filtered) { line ->
-                                    Text(
-                                        text = "${line.timestamp ?: ""} ${line.message}".trim(),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                                    )
-                                }
-                            }
+                        Text(
+                            text = container?.let { "${it.image} · ${it.statusText}" } ?: details?.image ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isRunning) {
+                        OutlinedButton(onClick = { onAction(ContainerAction.RESTART) }) {
+                            Text(stringResource(R.string.action_restart))
                         }
-                        else -> ContainerDetailsPanel(selectedDetails)
+                    } else {
+                        Button(onClick = { onAction(ContainerAction.START) }) {
+                            Text(stringResource(R.string.action_start))
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 12.dp)
+                ) {
+                    container?.composeProject?.let { stack ->
+                        val label = container.composeService?.let { "$stack/$it" } ?: stack
+                        PillBadge(text = label, color = PiBlue)
+                    }
+                    container?.health?.let { HealthBadge(it) }
+                    if (container?.oomKilled == true) {
+                        PillBadge(text = "OOM", color = PiRed)
                     }
                 }
             }
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        PrimaryTabRow(
+            selectedTabIndex = detailTab,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Tab(selected = detailTab == 0, onClick = { onDetailTabChange(0) }, text = { Text(stringResource(R.string.docker_metrics)) })
+            Tab(selected = detailTab == 1, onClick = { onDetailTabChange(1) }, text = { Text(stringResource(R.string.action_logs)) })
+            Tab(selected = detailTab == 2, onClick = { onDetailTabChange(2) }, text = { Text(stringResource(R.string.docker_details)) })
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (detailTab) {
+                0 -> ContainerMetricsChartsPanel(
+                    container = container,
+                    history = history
+                )
+                1 -> ContainerLogsTerminalPanel(
+                    logs = logs,
+                    logsPaused = logsPaused,
+                    logFilter = logFilter,
+                    onLogFilterChange = onLogFilterChange,
+                    onTogglePause = onTogglePause
+                )
+                else -> ContainerDetailsPanel(details)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthBadge(health: ContainerHealth) {
+    when (health) {
+        ContainerHealth.HEALTHY -> PillBadge(text = "Healthy", color = PiGreen)
+        ContainerHealth.UNHEALTHY -> PillBadge(text = "Unhealthy", color = PiRed)
+        ContainerHealth.STARTING -> PillBadge(text = "Starting", color = PiOrange)
+        ContainerHealth.NONE -> Unit
     }
 }
 
@@ -228,16 +426,28 @@ private fun MiniSparklineTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        tonalElevation = 1.dp,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                Text(
+                    value,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1
+                )
             }
-            DockerSparklineCanvas(values = values, min = min, max = max, lineColor = color, heightDp = 24)
+            GradientAreaSparkline(
+                values = values,
+                min = min,
+                max = max,
+                lineColor = color,
+                height = 28.dp,
+                showGridLines = false
+            )
         }
     }
 }
@@ -247,137 +457,404 @@ private fun ContainerMetricsChartsPanel(
     container: DockerContainer?,
     history: List<ContainerMetricPoint>
 ) {
+    val last = history.lastOrNull()
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val last = history.lastOrNull()
-        ChartSection(
-            label = "CPU (%)",
+        MetricDetailCard(
+            title = "CPU (%)",
             value = container?.cpuPercent?.let { String.format("%.1f%%", it) } ?: "—",
             values = history.map { it.cpuPercent },
             min = 0f,
             max = 100f,
-            color = MaterialTheme.colorScheme.primary
+            color = PiBlue
         )
-        ChartSection(
-            label = "RAM (%)",
-            value = container?.memoryBytes?.let { formatBytes(it) } ?: "—",
+        MetricDetailCard(
+            title = "RAM (%)",
+            value = container?.memoryBytes?.let { mem ->
+                val used = formatBytesShort(mem)
+                val lim = container.memoryLimitBytes?.let { " / ${formatBytesShort(it)}" } ?: ""
+                "$used$lim"
+            } ?: "—",
             values = history.map { it.memoryPercent },
             min = 0f,
             max = 100f,
-            color = MaterialTheme.colorScheme.tertiary
+            color = PiPurple
         )
         val netValues = history.map { ((it.netRxPerSec + it.netTxPerSec) / 1024.0).toFloat() }
-        ChartSection(
-            label = "Network I/O (KB/s)",
-            value = last?.let { String.format("↓%.0f ↑%.0f KB/s", it.netRxPerSec / 1024.0, it.netTxPerSec / 1024.0) } ?: "—",
+        MetricDetailCard(
+            title = "Network I/O",
+            value = last?.let { "↓ ${formatRateAuto(it.netRxPerSec)} · ↑ ${formatRateAuto(it.netTxPerSec)}" } ?: "—",
             values = netValues,
             min = 0f,
-            max = (netValues.maxOrNull() ?: 10f).coerceAtLeast(10f),
-            color = MaterialTheme.colorScheme.secondary
+            max = (netValues.maxOrNull() ?: 32f).coerceAtLeast(32f),
+            color = PiTeal
         )
         val diskValues = history.map { ((it.blockReadPerSec + it.blockWritePerSec) / 1024.0).toFloat() }
-        ChartSection(
-            label = "Disk I/O (KB/s)",
-            value = last?.let { String.format("R:%.0f W:%.0f KB/s", it.blockReadPerSec / 1024.0, it.blockWritePerSec / 1024.0) } ?: "—",
+        MetricDetailCard(
+            title = "Disk / Block I/O",
+            value = last?.let { "R ${formatRateAuto(it.blockReadPerSec)} · W ${formatRateAuto(it.blockWritePerSec)}" } ?: "—",
             values = diskValues,
             min = 0f,
-            max = (diskValues.maxOrNull() ?: 10f).coerceAtLeast(10f),
-            color = MaterialTheme.colorScheme.primary
+            max = (diskValues.maxOrNull() ?: 32f).coerceAtLeast(32f),
+            color = PiOrange
         )
     }
 }
 
 @Composable
-private fun ChartSection(
-    label: String,
+private fun MetricDetailCard(
+    title: String,
     value: String,
     values: List<Float>,
     min: Float,
     max: Float,
     color: Color
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    PiCard(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold))
         }
-        DockerSparklineCanvas(values = values, min = min, max = max, lineColor = color, heightDp = 44)
+        GradientAreaSparkline(
+            values = values,
+            min = min,
+            max = max,
+            lineColor = color,
+            height = 104.dp,
+            showGridLines = true
+        )
     }
 }
 
 @Composable
-private fun DockerSparklineCanvas(values: List<Float>, min: Float, max: Float, lineColor: Color, heightDp: Int) {
-    Canvas(modifier = Modifier.fillMaxWidth().height(heightDp.dp)) {
-        if (values.size < 2) return@Canvas
-        val range = (max - min).coerceAtLeast(1f)
-        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
-        val path = Path()
-        values.forEachIndexed { idx, v ->
-            val x = idx * stepX
-            val norm = ((v - min) / range).coerceIn(0f, 1f)
-            val y = size.height - norm * size.height
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+private fun ContainerLogsTerminalPanel(
+    logs: List<LogLine>,
+    logsPaused: Boolean,
+    logFilter: String,
+    onLogFilterChange: (String) -> Unit,
+    onTogglePause: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val filtered = remember(logs, logFilter) {
+        if (logFilter.isBlank()) logs
+        else logs.filter { it.message.contains(logFilter, ignoreCase = true) }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(filtered.size, logsPaused) {
+        if (!logsPaused && filtered.isNotEmpty()) {
+            listState.animateScrollToItem(filtered.size - 1)
         }
-        drawPath(path = path, color = lineColor, style = Stroke(width = 4f, cap = StrokeCap.Round))
-        val lastNorm = ((values.last() - min) / range).coerceIn(0f, 1f)
-        drawCircle(
-            color = lineColor,
-            radius = 6f,
-            center = Offset(size.width, size.height - lastNorm * size.height)
-        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = logFilter,
+                onValueChange = onLogFilterChange,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = { Text(stringResource(R.string.search_logs)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = onTogglePause) {
+                Text(stringResource(if (logsPaused) R.string.action_resume else R.string.action_pause))
+            }
+            OutlinedButton(onClick = {
+                val text = filtered.joinToString("\n") { listOfNotNull(it.timestamp, it.message).joinToString(" ") }
+                clipboard.setText(AnnotatedString(text))
+            }) {
+                Text(stringResource(R.string.action_copy))
+            }
+        }
+
+        Surface(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = TerminalBg,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Dark Terminal Status Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TerminalHeaderBg)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusDot(color = if (logsPaused) PiOrange else PiGreen, size = 7.dp)
+                        Text(
+                            text = stringResource(if (logsPaused) R.string.docker_paused else R.string.docker_live),
+                            color = TerminalText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                    Text(
+                        text = "${filtered.size} ${stringResource(R.string.docker_lines)}",
+                        color = TerminalTimestamp,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                if (filtered.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(R.string.docker_no_logs),
+                            color = TerminalTimestamp,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                } else {
+                    SelectionContainer {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().padding(vertical = 6.dp)
+                        ) {
+                            itemsIndexed(filtered) { idx, line ->
+                                val stripe = if (idx % 2 == 0) Color.Transparent else Color.White.copy(alpha = 0.025f)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(stripe)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    line.timestamp?.let { ts ->
+                                        Text(
+                                            text = compactLogTimestamp(ts),
+                                            color = TerminalTimestamp,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.width(98.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Text(
+                                        text = line.message,
+                                        color = logLineColor(line),
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun compactLogTimestamp(raw: String): String {
+    val tIdx = raw.indexOf('T')
+    return if (raw.length >= 19 && tIdx == 10) {
+        "${raw.substring(5, 10)} ${raw.substring(11, 19)}"
+    } else {
+        raw
+    }
+}
+
+private fun logLineColor(line: LogLine): Color {
+    val upper = line.message.uppercase()
+    return when {
+        upper.contains("ERROR") || upper.contains("FATAL") || line.stream == "stderr" -> TerminalError
+        upper.contains("WARN") -> TerminalWarn
+        else -> TerminalText
     }
 }
 
 @Composable
 private fun ContainerDetailsPanel(details: DockerContainerDetails?) {
     if (details == null) {
-        Text("Loading details…", style = MaterialTheme.typography.bodySmall)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Loading details…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         return
     }
+
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            "Policy: ${details.restartPolicy} (${details.restartCount}x) · Exit: ${details.exitCode}" +
-                if (details.oomKilled) " · OOM KILLED" else "",
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-        )
-        details.healthLastOutput?.let {
-            Text("Health: $it", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-        }
-        if (details.ports.isNotEmpty()) {
-            Text("Ports: ${details.ports.joinToString(", ")}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-        }
-        if (details.networks.isNotEmpty()) {
-            Text(
-                "Networks: ${details.networks.joinToString { "${it.name} (${it.ipAddress})" }}",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            )
-        }
-        if (details.mounts.isNotEmpty()) {
-            Text("Mounts:", style = MaterialTheme.typography.labelSmall)
-            details.mounts.forEach { m ->
-                Text(
-                    "${m.source} -> ${m.destination} [${if (m.readOnly) "ro" else "rw"}]",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+        // Lifecycle Card
+        PiCard(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.docker_lifecycle), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (details.oomKilled) {
+                    PillBadge(text = "OOM Killed", color = PiRed)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetadataTile(label = "Policy", value = details.restartPolicy.ifEmpty { "no" }, modifier = Modifier.weight(1f))
+                MetadataTile(label = "Restarts", value = "${details.restartCount}x", modifier = Modifier.weight(1f))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetadataTile(
+                    label = "Exit Code",
+                    value = details.exitCode.toString(),
+                    valueColor = if (details.exitCode == 0) PiGreen else PiAmber,
+                    modifier = Modifier.weight(1f)
                 )
+                MetadataTile(label = "Started", value = compactIsoDate(details.startedAt), modifier = Modifier.weight(1f))
             }
         }
+
+        // Health Output Card
+        details.healthLastOutput?.takeIf { it.isNotBlank() }?.let { healthOut ->
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Health Output", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = healthOut,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
+
+        // Ports Card
+        if (details.ports.isNotEmpty()) {
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.docker_ports), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                details.ports.forEach { port ->
+                    Text(port, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                }
+            }
+        }
+
+        // Networks Card
+        if (details.networks.isNotEmpty()) {
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.docker_networks), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                details.networks.forEach { net ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(net.name, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            net.ipAddress.ifEmpty { "—" },
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Mounts Card
+        if (details.mounts.isNotEmpty()) {
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.docker_mounts), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                details.mounts.forEachIndexed { idx, m ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = m.destination,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = m.source,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        PillBadge(text = if (m.readOnly) "RO" else "RW", color = if (m.readOnly) PiOrange else PiGreen)
+                    }
+                    if (idx < details.mounts.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+
+        // Environment Variables Card
         if (details.envMasked.isNotEmpty()) {
-            Text("Env (masked):", style = MaterialTheme.typography.labelSmall)
-            details.envMasked.forEach { env ->
-                Text(env, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.docker_env), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                details.envMasked.forEachIndexed { idx, env ->
+                    val parts = env.split("=", limit = 2)
+                    val key = parts.firstOrNull() ?: env
+                    val value = parts.getOrNull(1) ?: ""
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = key,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(0.45f).padding(end = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.weight(0.55f),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (value == "••••••") {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = PiOrange,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (idx < details.envMasked.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    }
+                }
             }
         }
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_073_741_824L -> String.format("%.1fG", bytes / 1_073_741_824.0)
-    bytes >= 1_048_576L -> String.format("%.0fM", bytes / 1_048_576.0)
-    bytes >= 1024L -> String.format("%.0fK", bytes / 1024.0)
-    else -> "${bytes}B"
+private fun compactIsoDate(iso: String): String {
+    val tIdx = iso.indexOf('T')
+    return if (iso.length >= 16 && tIdx > 0) {
+        "${iso.substring(0, tIdx)} ${iso.substring(tIdx + 1, tIdx + 6)}"
+    } else {
+        iso.ifEmpty { "—" }
+    }
 }

@@ -1,6 +1,7 @@
 package dev.pidesk.app.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pidesk.app.data.DemoHostSession
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 enum class NavTab { OVERVIEW, PROCESSES, DOCKER }
+enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 data class PiDeskUiState(
     val hosts: List<HostProfile> = listOf(
@@ -52,15 +54,25 @@ data class PiDeskUiState(
     val containerLogs: List<LogLine> = emptyList(),
     val logsPaused: Boolean = false,
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
+    val isScanningLan: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
 }
 
 class PiDeskViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences("pidesk_prefs", Context.MODE_PRIVATE)
     private val hostStore = HostStore(application)
     private val secretStore = SecretStore(application)
-    private val _uiState = MutableStateFlow(PiDeskUiState(hosts = hostStore.loadHosts()))
+    private val _uiState = MutableStateFlow(
+        PiDeskUiState(
+            hosts = hostStore.loadHosts(),
+            themeMode = runCatching {
+                ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+            }.getOrDefault(ThemeMode.SYSTEM)
+        )
+    )
     val uiState: StateFlow<PiDeskUiState> = _uiState.asStateFlow()
 
     private data class CounterSnap(val tsMs: Long, val rx: Long, val tx: Long, val br: Long, val bw: Long)
@@ -78,11 +90,35 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(discoveredHosts = list) }
             }
         }
+        scanLan()
         connectSelectedHost()
+    }
+
+    fun scanLan() {
+        if (_uiState.value.isScanningLan) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningLan = true) }
+            runCatching { mdns.scanLanSsh() }
+            _uiState.update { it.copy(isScanningLan = false) }
+        }
     }
 
     fun selectTab(tab: NavTab) {
         _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun cycleThemeMode() {
+        val next = when (_uiState.value.themeMode) {
+            ThemeMode.SYSTEM -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.SYSTEM
+        }
+        prefs.edit().putString("theme_mode", next.name).apply()
+        _uiState.update { it.copy(themeMode = next) }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     fun selectHost(id: String) {

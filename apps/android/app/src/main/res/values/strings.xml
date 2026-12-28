@@ -15,6 +15,9 @@
     <string name="docker_metrics">Metrics</string>
     <string name="action_copy">Copy</string>
     <string name="action_delete_host">Remove</string>
+    <string name="discovery_scan">Scan LAN</string>
+    <string name="discovery_scanning">Scanning network…</string>
+    <string name="discovery_empty">No devices found yet</string>
     <string name="status_healthy">No Throttling</string>
     <string name="status_throttled">Throttled</string>
     <string name="status_demo">Demo Mode</string>
@@ -27,4 +30,23 @@
     <string name="search_logs">Filter logs…</string>
     <string name="discovered_lan">LAN Discovered (mDNS)</string>
     <string name="planned_v2">Planned (v2+): SSH Terminal · systemd · SFTP · GPIO · Pi-Agent · QR Export</string>
+    <string name="docker_all_containers">All Containers</string>
+    <string name="docker_search">Filter containers…</string>
+    <string name="docker_live">Live</string>
+    <string name="docker_paused">Paused</string>
+    <string name="docker_lines">lines</string>
+    <string name="docker_no_logs">No log entries yet</string>
+    <string name="docker_lifecycle">Status &amp; Lifecycle</string>
+    <string name="docker_ports">Ports</string>
+    <string name="docker_networks">Networks</string>
+    <string name="docker_mounts">Mounts &amp; Volumes</string>
+    <string name="docker_env">Environment (Masked)</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_pause">Pause</string>
+    <string name="confirm_reboot_msg">Restart %1$s now?</string>
+    <string name="overview_view_all">View all</string>
+    <string name="sort_cpu">CPU</string>
+    <string name="sort_ram">RAM</string>
+    <string name="sort_pid">PID</string>
 </resources>

@@ -48,5 +48,18 @@
 "sudo.title" = "Sudo Password Required";
 "sudo.save" = "Save sudo password in Keychain";
 "sudo.run" = "Execute";
+"discovery.scan" = "Scan LAN";
+"discovery.scanning" = "Scanning network...";
+"discovery.empty" = "No devices found yet";
+"ssh_config.prompt.message" = "~/.ssh/config detected – import saved SSH hosts and prefill new hosts?";
+"ssh_config.prompt.allow" = "Import";
+"ssh_config.prompt.decline" = "Not Now";
+"docker.all_containers" = "All Containers";
+"docker.search" = "Filter containers...";
+"docker.live" = "Live";
+"docker.paused" = "Paused";
+"docker.lines" = "lines";
+"docker.no_logs" = "No log entries yet";
+"docker.lifecycle" = "Status & Lifecycle";
 
 

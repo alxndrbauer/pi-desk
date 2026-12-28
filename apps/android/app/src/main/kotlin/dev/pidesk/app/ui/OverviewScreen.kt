@@ -1,42 +1,61 @@
 package dev.pidesk.app.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pidesk.app.R
+import dev.pidesk.app.model.ContainerState
+import dev.pidesk.app.model.DockerContainer
+import dev.pidesk.app.model.ProcessInfo
 import dev.pidesk.app.model.SystemMetrics
+import dev.pidesk.app.ui.components.GradientAreaSparkline
+import dev.pidesk.app.ui.components.PiCard
+import dev.pidesk.app.ui.components.PillBadge
+import dev.pidesk.app.ui.components.RingGauge
+import dev.pidesk.app.ui.components.StatusDot
+import dev.pidesk.app.ui.components.formatBytesGb
+import dev.pidesk.app.ui.components.formatBytesShort
+import dev.pidesk.app.ui.components.formatRateAuto
+import dev.pidesk.app.ui.components.formatUptime
+import dev.pidesk.app.ui.theme.PiAmber
+import dev.pidesk.app.ui.theme.PiBlue
+import dev.pidesk.app.ui.theme.PiGreen
+import dev.pidesk.app.ui.theme.PiPurple
+import dev.pidesk.app.ui.theme.PiRed
+import dev.pidesk.app.ui.theme.PiTeal
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OverviewScreen(metrics: SystemMetrics?, history: List<SystemMetrics>) {
+fun OverviewScreen(
+    metrics: SystemMetrics?,
+    history: List<SystemMetrics>,
+    containers: List<DockerContainer> = emptyList(),
+    processes: List<ProcessInfo> = emptyList(),
+    onNavigateTab: (NavTab) -> Unit = {}
+) {
     if (metrics == null) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -53,35 +72,70 @@ fun OverviewScreen(metrics: SystemMetrics?, history: List<SystemMetrics>) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = "${metrics.hostname} · ${metrics.osPrettyName} (${metrics.architecture})",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // System Info Strip
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PillBadge(text = metrics.osPrettyName, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PillBadge(text = metrics.architecture, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PillBadge(text = "Up ${formatUptime(metrics.uptimeSeconds)}", color = PiGreen)
+            PillBadge(
+                text = String.format("Load %.2f · %.2f · %.2f", metrics.loadAvg1m, metrics.loadAvg5m, metrics.loadAvg15m),
+                color = PiBlue
+            )
+        }
 
-        // CPU Card + Live 5-min Sparkline
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.metric_cpu), style = MaterialTheme.typography.labelLarge)
+        // CPU Card
+        PiCard(modifier = Modifier.fillMaxWidth()) {
+            val cpuColor = thresholdColor(metrics.cpuTotalPercent, warn = 70f, crit = 90f, base = PiBlue)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(stringResource(R.string.metric_cpu), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "${metrics.cpuTotalPercent.roundToInt()}%",
-                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        text = String.format("%.1f%%", metrics.cpuTotalPercent),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${metrics.cpuPerCorePercent.size} Cores · Load ${String.format("%.2f", metrics.loadAvg1m)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                SparklineCanvas(
-                    values = history.map { it.cpuTotalPercent },
-                    min = 0f,
-                    max = 100f,
-                    lineColor = MaterialTheme.colorScheme.primary
+                RingGauge(
+                    progress = metrics.cpuTotalPercent / 100f,
+                    label = "${metrics.cpuTotalPercent.roundToInt()}%",
+                    color = cpuColor
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    metrics.cpuPerCorePercent.forEachIndexed { idx, value ->
-                        AssistChip(
-                            onClick = {},
-                            label = { Text("C$idx: ${value.roundToInt()}%", fontFamily = FontFamily.Monospace) }
+            }
+
+            GradientAreaSparkline(
+                values = history.map { it.cpuTotalPercent },
+                min = 0f,
+                max = 100f,
+                lineColor = cpuColor,
+                height = 76.dp
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                metrics.cpuPerCorePercent.forEachIndexed { idx, value ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "C$idx ${value.roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -89,98 +143,211 @@ fun OverviewScreen(metrics: SystemMetrics?, history: List<SystemMetrics>) {
         }
 
         // SoC Temperature + Throttling Card
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.metric_temp), style = MaterialTheme.typography.labelLarge)
+        PiCard(modifier = Modifier.fillMaxWidth()) {
+            val temp = metrics.socTempCelsius ?: 0f
+            val tempColor = thresholdColor(temp, warn = 65f, crit = 78f, base = PiGreen)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.metric_temp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        metrics.socTempCelsius?.let { String.format("%.1f °C", it) } ?: "N/A",
+                        text = metrics.socTempCelsius?.let { String.format("%.1f °C", it) } ?: "N/A",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                    )
+                    val healthy = metrics.throttling?.isHealthy ?: true
+                    PillBadge(
+                        text = if (healthy) stringResource(R.string.status_healthy) else stringResource(R.string.status_throttled),
+                        color = if (healthy) PiGreen else PiRed
+                    )
+                }
+                RingGauge(
+                    progress = ((temp - 25f) / 60f).coerceIn(0f, 1f),
+                    label = "${temp.roundToInt()}°",
+                    color = tempColor
+                )
+            }
+
+            GradientAreaSparkline(
+                values = history.mapNotNull { it.socTempCelsius },
+                min = 30f,
+                max = 85f,
+                lineColor = tempColor,
+                height = 76.dp
+            )
+        }
+
+        // Memory (RAM) & Storage Card
+        PiCard(modifier = Modifier.fillMaxWidth()) {
+            val ramPct = if (metrics.ramTotalBytes > 0) (metrics.ramUsedBytes.toFloat() / metrics.ramTotalBytes.toFloat()) else 0f
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(stringResource(R.string.metric_ram), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "${formatBytesGb(metrics.ramUsedBytes)} / ${formatBytesGb(metrics.ramTotalBytes)}",
                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                     )
                 }
-                SparklineCanvas(
-                    values = history.mapNotNull { it.socTempCelsius },
-                    min = 30f,
-                    max = 85f,
-                    lineColor = MaterialTheme.colorScheme.tertiary
-                )
-                val healthy = metrics.throttling?.isHealthy ?: true
-                Text(
-                    text = if (healthy) stringResource(R.string.status_healthy) else stringResource(R.string.status_throttled),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (healthy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                RingGauge(
+                    progress = ramPct,
+                    label = "${(ramPct * 100f).roundToInt()}%",
+                    color = PiPurple
                 )
             }
-        }
+            LinearProgressIndicator(
+                progress = { ramPct },
+                color = PiPurple,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        // RAM & Disk Card
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val ramPct = if (metrics.ramTotalBytes > 0) (metrics.ramUsedBytes.toFloat() / metrics.ramTotalBytes.toFloat()) else 0f
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.metric_ram), style = MaterialTheme.typography.labelLarge)
+            metrics.disks.firstOrNull()?.let { disk ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("${stringResource(R.string.metric_disk)} (${disk.mountPoint})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "${formatGb(metrics.ramUsedBytes)} / ${formatGb(metrics.ramTotalBytes)}",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
+                        text = "${formatBytesGb(disk.usedBytes)} / ${formatBytesGb(disk.totalBytes)} · ${disk.usedPercent.roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
                     )
                 }
-                LinearProgressIndicator(progress = { ramPct }, modifier = Modifier.fillMaxWidth())
-                metrics.disks.firstOrNull()?.let { disk ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${stringResource(R.string.metric_disk)} (${disk.mountPoint})", style = MaterialTheme.typography.labelLarge)
-                        Text("${disk.usedPercent.roundToInt()}%", fontFamily = FontFamily.Monospace)
-                    }
-                    LinearProgressIndicator(progress = { disk.usedPercent / 100f }, modifier = Modifier.fillMaxWidth())
-                }
+                LinearProgressIndicator(
+                    progress = { (disk.usedPercent / 100f).coerceIn(0f, 1f) },
+                    color = PiBlue,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         // Network Card
         metrics.network.firstOrNull()?.let { net ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${stringResource(R.string.metric_network)} (${net.iface})", style = MaterialTheme.typography.labelLarge)
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(stringResource(R.string.metric_network), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "↓ ${formatRateAuto(net.rxBytesPerSec)} · ↑ ${formatRateAuto(net.txBytesPerSec)}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    PillBadge(text = net.iface, color = PiTeal)
+                }
+                val rxKbValues = history.mapNotNull { it.network.firstOrNull()?.rxBytesPerSec?.toFloat()?.div(1024f) }
+                val peakKb = (rxKbValues.maxOrNull() ?: 64f).coerceAtLeast(64f)
+                GradientAreaSparkline(
+                    values = rxKbValues,
+                    min = 0f,
+                    max = peakKb,
+                    lineColor = PiTeal,
+                    height = 68.dp
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        "↓ ${formatRate(net.rxBytesPerSec)} · ↑ ${formatRate(net.txBytesPerSec)}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                        "RX: ${formatBytesShort(net.rxBytesTotal)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    SparklineCanvas(
-                        values = history.mapNotNull { it.network.firstOrNull()?.rxBytesPerSec?.toFloat()?.div(1_048_576f) },
-                        min = 0f,
-                        max = 25f,
-                        lineColor = MaterialTheme.colorScheme.secondary
+                    Text(
+                        "TX: ${formatBytesShort(net.txBytesTotal)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Quick Docker Summary Card
+        if (containers.isNotEmpty()) {
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.tab_docker), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    TextButton(onClick = { onNavigateTab(NavTab.DOCKER) }) {
+                        Text("${stringResource(R.string.overview_view_all)} (${containers.size}) →")
+                    }
+                }
+                containers.take(4).forEach { c ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StatusDot(color = if (c.state == ContainerState.RUNNING) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        }
+                        Text(
+                            text = c.cpuPercent?.let { String.format("%.1f%%", it) } ?: "—",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Processes Summary Card
+        if (processes.isNotEmpty()) {
+            PiCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.tab_processes), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    TextButton(onClick = { onNavigateTab(NavTab.PROCESSES) }) {
+                        Text("${stringResource(R.string.overview_view_all)} (${processes.size}) →")
+                    }
+                }
+                processes.take(4).forEach { p ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = p.pid.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        }
+                        Text(
+                            text = String.format("%.1f%% · %s", p.cpuPercent, formatBytesShort(p.memoryBytes)),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun SparklineCanvas(values: List<Float>, min: Float, max: Float, lineColor: Color) {
-    Canvas(modifier = Modifier.fillMaxWidth().height(64.dp)) {
-        if (values.size < 2) return@Canvas
-        val range = (max - min).coerceAtLeast(1f)
-        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
-        val path = Path()
-        values.forEachIndexed { idx, v ->
-            val x = idx * stepX
-            val norm = ((v - min) / range).coerceIn(0f, 1f)
-            val y = size.height - norm * size.height
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(path = path, color = lineColor, style = Stroke(width = 5f, cap = StrokeCap.Round))
-        val lastNorm = ((values.last() - min) / range).coerceIn(0f, 1f)
-        drawCircle(
-            color = lineColor,
-            radius = 8f,
-            center = Offset(size.width, size.height - lastNorm * size.height)
-        )
-    }
+private fun thresholdColor(value: Float, warn: Float, crit: Float, base: Color): Color = when {
+    value >= crit -> PiRed
+    value >= warn -> PiAmber
+    else -> base
 }
-
-private fun formatGb(bytes: Long): String = String.format("%.1f GB", bytes / 1_073_741_824.0)
-
-private fun formatRate(bytesPerSec: Double): String = String.format("%.1f MB/s", bytesPerSec / 1_048_576.0)

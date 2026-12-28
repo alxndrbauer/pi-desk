@@ -2,6 +2,36 @@ import Foundation
 import PiDeskFFI
 import SwiftUI
 
+enum ThemePreference: String, CaseIterable {
+    case system
+    case dark
+    case light
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .dark: return "moon.stars.fill"
+        case .light: return "sun.max.fill"
+        }
+    }
+
+    var next: ThemePreference {
+        switch self {
+        case .system: return .dark
+        case .dark: return .light
+        case .light: return .system
+        }
+    }
+}
+
 enum DashboardSection: String, CaseIterable, Identifiable {
     case overview
     case processes
@@ -79,11 +109,19 @@ final class AppState {
 
     var lastError: String?
     var isConnecting: Bool = false
+    var showSshConfigPrompt: Bool = false
     var showAddHostSheet: Bool = false
     var prefillHostname: String = ""
     var prefillName: String = ""
+    var prefillPort: UInt16 = 22
+    var prefillUsername: String = "pi"
+    var prefillKeyPath: String = "~/.ssh/id_ed25519"
+    var prefillAuthMethod: FfiAuthMethod = .sshAgent
     var pendingHostKeyPrompt: HostKeyPrompt?
     var pendingSudoAction: FfiSystemAction?
+    var themePreference: ThemePreference = ThemePreference(
+        rawValue: UserDefaults.standard.string(forKey: "pidesk.theme") ?? "system"
+    ) ?? .system
 
     let bonjour = BonjourDiscoveryService()
 
@@ -99,6 +137,12 @@ final class AppState {
 
     init() {
         hosts = HostStore.load()
+        let perm = UserDefaults.standard.string(forKey: sshConfigPermissionKey) ?? "unset"
+        if perm == "allowed" {
+            syncFromSshConfig(silent: true)
+        } else if perm == "unset" && FileManager.default.fileExists(atPath: sshConfigPath) {
+            showSshConfigPrompt = true
+        }
         selectedHostId = hosts.first?.id ?? HostStore.defaultDemoHost.id
         bonjour.start()
         connectSelectedHost()
@@ -108,6 +152,11 @@ final class AppState {
         guard selectedHostId != id || session == nil else { return }
         selectedHostId = id
         connectSelectedHost()
+    }
+
+    func cycleTheme() {
+        themePreference = themePreference.next
+        UserDefaults.standard.set(themePreference.rawValue, forKey: "pidesk.theme")
     }
 
     func connectSelectedHost() {
@@ -214,10 +263,41 @@ final class AppState {
         selectHost(id)
     }
 
+    private let dismissedSshConfigKey = "pidesk.dismissedSshConfigIds"
+    private let sshConfigPermissionKey = "pidesk.sshConfigPermission"
+
+    private var sshConfigPath: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent(".ssh/config")
+    }
+
+    private var isSshConfigAllowed: Bool {
+        UserDefaults.standard.string(forKey: sshConfigPermissionKey) == "allowed"
+    }
+
+    private func readSshConfig() -> String? {
+        try? String(contentsOfFile: sshConfigPath, encoding: .utf8)
+    }
+
+    func approveSshConfigAccess() {
+        UserDefaults.standard.set("allowed", forKey: sshConfigPermissionKey)
+        showSshConfigPrompt = false
+        syncFromSshConfig(silent: false)
+    }
+
+    func declineSshConfigAccess() {
+        UserDefaults.standard.set("declined", forKey: sshConfigPermissionKey)
+        showSshConfigPrompt = false
+    }
+
     func removeHost(_ id: String) {
         guard id != HostStore.defaultDemoHost.id else { return }
         hosts.removeAll { $0.id == id }
         HostStore.save(hosts)
+        if id.hasPrefix("ssh-cfg-") {
+            var dismissed = Set(UserDefaults.standard.stringArray(forKey: dismissedSshConfigKey) ?? [])
+            dismissed.insert(id)
+            UserDefaults.standard.set(Array(dismissed), forKey: dismissedSshConfigKey)
+        }
         KeychainStore.deleteSecret(for: "ssh:\(id)")
         KeychainStore.deleteSecret(for: "sudo:\(id)")
         KeychainStore.deleteSecret(for: "hostkey:\(id)")
@@ -227,15 +307,32 @@ final class AppState {
     }
 
     func importFromSshConfig() {
-        let path = (NSHomeDirectory() as NSString).appendingPathComponent(".ssh/config")
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
-            lastError = "No ~/.ssh/config found"
+        UserDefaults.standard.set("allowed", forKey: sshConfigPermissionKey)
+        showSshConfigPrompt = false
+        syncFromSshConfig(silent: false)
+    }
+
+    func syncFromSshConfig(silent: Bool) {
+        guard let content = readSshConfig() else {
+            if !silent {
+                lastError = "No ~/.ssh/config found"
+            }
             return
         }
+        if !silent {
+            UserDefaults.standard.removeObject(forKey: dismissedSshConfigKey)
+        }
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: dismissedSshConfigKey) ?? [])
         let parsed = parseSshConfigEntries(content: content)
         var added = 0
         for p in parsed {
-            let exists = hosts.contains { $0.hostname == p.hostname && $0.port == p.port && $0.username == p.username }
+            if silent && dismissed.contains(p.id) {
+                continue
+            }
+            let exists = hosts.contains {
+                $0.id == p.id
+                    || ($0.hostname.caseInsensitiveCompare(p.hostname) == .orderedSame && $0.port == p.port)
+            }
             if !exists {
                 let host = SavedHost(
                     id: p.id,
@@ -253,9 +350,31 @@ final class AppState {
         }
         if added > 0 {
             HostStore.save(hosts)
-        } else {
+        } else if !silent {
             lastError = "No new hosts found in ~/.ssh/config"
         }
+    }
+
+    func prepareAddHost(name: String = "", hostname: String = "", ip: String? = nil, port: UInt16 = 22) {
+        prefillName = name
+        prefillHostname = hostname
+        prefillPort = port
+        prefillUsername = NSUserName()
+        prefillKeyPath = "~/.ssh/id_ed25519"
+        prefillAuthMethod = .sshAgent
+
+        if isSshConfigAllowed, let cfg = readSshConfig() {
+            let queryHost = hostname.isEmpty ? (ip ?? "") : hostname
+            if let matched = resolveSshConfigHost(content: cfg, hostname: queryHost, ip: ip) {
+                prefillUsername = matched.username
+                prefillPort = matched.port
+                prefillAuthMethod = matched.authMethod
+                if case let .sshKey(keyPath, _) = matched.authMethod {
+                    prefillKeyPath = keyPath ?? "~/.ssh/id_ed25519"
+                }
+            }
+        }
+        showAddHostSheet = true
     }
 
     func killProcess(pid: UInt32, force: Bool) {

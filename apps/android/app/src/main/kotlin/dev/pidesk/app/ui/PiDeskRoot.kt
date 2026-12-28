@@ -1,42 +1,65 @@
 package dev.pidesk.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pidesk.app.R
 import dev.pidesk.app.model.AuthKind
+import dev.pidesk.app.model.ConnectionMode
+import dev.pidesk.app.ui.components.PiCard
+import dev.pidesk.app.ui.components.PillBadge
+import dev.pidesk.app.ui.components.StatusDot
+import dev.pidesk.app.ui.theme.PiAmber
+import dev.pidesk.app.ui.theme.PiBlue
+import dev.pidesk.app.ui.theme.PiGreen
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,33 +67,84 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     var showHostSheet by remember { mutableStateOf(false) }
     var showAddHostDialog by remember { mutableStateOf(false) }
+    var confirmReboot by remember { mutableStateOf(false) }
     var prefillHostname by remember { mutableStateOf("") }
+    var prefillName by remember { mutableStateOf("") }
+
+    val unsavedDiscovered = remember(state.discoveredHosts, state.hosts) {
+        state.discoveredHosts.filter { found ->
+            state.hosts.none { saved ->
+                saved.hostname.equals(found.hostname, ignoreCase = true) ||
+                    (found.ip != null && saved.hostname.equals(found.ip, ignoreCase = true)) ||
+                    saved.name.equals(found.name, ignoreCase = true)
+            }
+        }
+    }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
                 title = {
                     Column {
-                        Text(state.selectedHost?.name ?: stringResource(R.string.app_name))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusDot(
+                                color = if (state.metrics != null) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 8.dp
+                            )
+                            Text(
+                                text = state.selectedHost?.name ?: stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (state.selectedHost?.mode == ConnectionMode.DEMO) {
+                                PillBadge(text = "DEMO", color = PiBlue)
+                            }
+                        }
                         Text(
-                            state.selectedHost?.hostname ?: "",
+                            text = state.selectedHost?.hostname ?: "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
-                    TextButton(onClick = { showHostSheet = true }) {
-                        Text("Hosts (${state.hosts.size})")
+                    state.metrics?.let { m ->
+                        val tempStr = m.socTempCelsius?.let { String.format(" · %.0f°C", it) } ?: ""
+                        PillBadge(
+                            text = "${m.cpuTotalPercent.roundToInt()}%$tempStr",
+                            color = PiGreen
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                     }
-                    IconButton(onClick = { vm.rebootHost() }) {
+                    TextButton(onClick = vm::cycleThemeMode) {
+                        val modeLabel = when (state.themeMode) {
+                            ThemeMode.SYSTEM -> "Auto"
+                            ThemeMode.DARK -> "Dark"
+                            ThemeMode.LIGHT -> "Light"
+                        }
+                        Text(modeLabel, style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(onClick = { showHostSheet = true }) {
+                        Text("Hosts (${state.hosts.size})", style = MaterialTheme.typography.labelMedium)
+                    }
+                    IconButton(onClick = { confirmReboot = true }) {
                         Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_reboot))
                     }
                 }
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
                     selected = state.activeTab == NavTab.OVERVIEW,
                     onClick = { vm.selectTab(NavTab.OVERVIEW) },
@@ -81,29 +155,60 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     selected = state.activeTab == NavTab.PROCESSES,
                     onClick = { vm.selectTab(NavTab.PROCESSES) },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_processes)) }
+                    label = {
+                        val count = if (state.processes.isNotEmpty()) " (${state.processes.size})" else ""
+                        Text("${stringResource(R.string.tab_processes)}$count")
+                    }
                 )
                 NavigationBarItem(
                     selected = state.activeTab == NavTab.DOCKER,
                     onClick = { vm.selectTab(NavTab.DOCKER) },
                     icon = { Icon(Icons.Default.Build, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_docker)) }
+                    label = {
+                        val count = if (state.containers.isNotEmpty()) " (${state.containers.size})" else ""
+                        Text("${stringResource(R.string.tab_docker)}$count")
+                    }
                 )
             }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             state.errorMessage?.let { msg ->
-                Text(
-                    text = msg,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                Surface(
+                    color = PiAmber.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = PiAmber)
+                        Text(
+                            text = msg,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = vm::clearError) {
+                            Text("OK")
+                        }
+                    }
+                }
             }
 
             when (state.activeTab) {
-                NavTab.OVERVIEW -> OverviewScreen(state.metrics, state.history)
+                NavTab.OVERVIEW -> OverviewScreen(
+                    metrics = state.metrics,
+                    history = state.history,
+                    containers = state.containers,
+                    processes = state.processes,
+                    onNavigateTab = vm::selectTab
+                )
                 NavTab.PROCESSES -> ProcessesScreen(state.processes, vm::killProcess)
                 NavTab.DOCKER -> DockerScreen(
                     containers = state.containers,
@@ -120,79 +225,229 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         }
     }
 
+    if (confirmReboot) {
+        val hostLabel = state.selectedHost?.hostname ?: "Host"
+        AlertDialog(
+            onDismissRequest = { confirmReboot = false },
+            title = { Text(stringResource(R.string.action_reboot)) },
+            text = { Text(stringResource(R.string.confirm_reboot_msg, hostLabel)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReboot = false
+                        vm.rebootHost()
+                    }
+                ) { Text(stringResource(R.string.action_reboot)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReboot = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     if (showHostSheet) {
         ModalBottomSheet(onDismissRequest = { showHostSheet = false }) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Hosts", style = MaterialTheme.typography.titleMedium)
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Hosts", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                     IconButton(onClick = {
+                        prefillName = ""
                         prefillHostname = ""
                         showAddHostDialog = true
                     }) {
                         Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
                     }
                 }
+
                 state.hosts.forEach { host ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
+                    val isSelected = host.id == state.selectedHostId
+                    PiCard(
+                        isHighlighted = isSelected,
+                        contentPadding = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
                                 vm.selectHost(host.id)
                                 showHostSheet = false
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("${host.name} (${host.hostname})")
-                        }
-                        if (host.id != "demo-pi5") {
-                            TextButton(onClick = { vm.removeHost(host.id) }) {
-                                Text(stringResource(R.string.action_delete_host))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                StatusDot(
+                                    color = if (isSelected) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    size = 8.dp
+                                )
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(host.name, fontWeight = FontWeight.SemiBold)
+                                        if (host.mode == ConnectionMode.DEMO) {
+                                            PillBadge(text = "DEMO", color = PiBlue)
+                                        }
+                                    }
+                                    Text(
+                                        host.hostname,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (host.id != "demo-pi5") {
+                                IconButton(onClick = { vm.removeHost(host.id) }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = stringResource(R.string.action_delete_host),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                if (state.discoveredHosts.isNotEmpty()) {
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(stringResource(R.string.discovered_lan), style = MaterialTheme.typography.labelLarge)
-                    state.discoveredHosts.forEach { found ->
-                        OutlinedButton(
-                            onClick = {
-                                prefillHostname = found.hostname
-                                showAddHostDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                    TextButton(onClick = { vm.scanLan() }, enabled = !state.isScanningLan) {
+                        Text(stringResource(if (state.isScanningLan) R.string.discovery_scanning else R.string.discovery_scan))
+                    }
+                }
+
+                if (unsavedDiscovered.isEmpty() && !state.isScanningLan) {
+                    Text(
+                        stringResource(R.string.discovery_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    unsavedDiscovered.forEach { found ->
+                        PiCard(
+                            contentPadding = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    prefillName = found.name
+                                    prefillHostname = found.hostname
+                                    showAddHostDialog = true
+                                }
                         ) {
-                            Text("+ ${found.name} (${found.hostname})")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(found.name, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = listOfNotNull(found.hostname, found.ip).distinct().joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = found.serviceType,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 }
+
                 Text(
                     stringResource(R.string.planned_v2),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)
                 )
             }
         }
     }
 
     if (showAddHostDialog) {
-        var name by remember { mutableStateOf("") }
-        var hostname by remember { mutableStateOf(prefillHostname) }
+        var name by remember(prefillName) { mutableStateOf(prefillName) }
+        var hostname by remember(prefillHostname) { mutableStateOf(prefillHostname) }
+        var portText by remember { mutableStateOf("22") }
         var username by remember { mutableStateOf("pi") }
+        var usePassword by remember { mutableStateOf(false) }
+        var secret by remember { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showAddHostDialog = false },
             title = { Text(stringResource(R.string.action_add_host)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") })
-                    OutlinedTextField(value = hostname, onValueChange = { hostname = it }, label = { Text("Hostname / IP") })
-                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") })
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(value = hostname, onValueChange = { hostname = it }, label = { Text("Hostname / IP") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { portText = it },
+                            label = { Text("Port") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.35f)
+                        )
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            label = { Text("Username") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.65f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !usePassword,
+                            onClick = { usePassword = false },
+                            label = { Text("SSH Key") }
+                        )
+                        FilterChip(
+                            selected = usePassword,
+                            onClick = { usePassword = true },
+                            label = { Text("Password") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = secret,
+                        onValueChange = { secret = it },
+                        label = { Text(if (usePassword) "Password" else "Passphrase (optional)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (hostname.isNotBlank()) {
-                            vm.addHost(name, hostname.trim(), 22, username.trim(), AuthKind.SSH_KEY)
+                            val parsedPort = portText.toIntOrNull() ?: 22
+                            val auth = if (usePassword) AuthKind.PASSWORD else AuthKind.SSH_KEY
+                            vm.addHost(name.trim(), hostname.trim(), parsedPort, username.trim(), auth, secret)
                             showAddHostDialog = false
                             showHostSheet = false
                         }
@@ -200,7 +455,9 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                 ) { Text(stringResource(R.string.action_add_host)) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddHostDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showAddHostDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }

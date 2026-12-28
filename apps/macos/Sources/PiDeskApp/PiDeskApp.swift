@@ -29,8 +29,9 @@ struct PiDeskApp: App {
     var body: some Scene {
         WindowGroup("Pi-Desk", id: "main") {
             MainDashboardView(appState: appState)
-                .frame(minWidth: 960, minHeight: 620)
+                .frame(minWidth: 1000, minHeight: 650)
         }
+        .windowStyle(.hiddenTitleBar)
 
         // Option 1: Live CPU & Temperature status pill in the macOS menu bar
         MenuBarExtra {

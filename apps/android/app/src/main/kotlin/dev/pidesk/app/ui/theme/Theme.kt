@@ -1,19 +1,3 @@
-/*
- * Copyright 2026 The Android Open Source Project
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
 package dev.pidesk.app.ui.theme
 
 import android.os.Build
@@ -30,20 +14,33 @@ private val DarkColorScheme = darkColorScheme(
     primary = primaryDark,
     primaryContainer = primaryContainerDark,
     secondary = secondaryDark,
-    tertiary = tertiaryDark
+    tertiary = tertiaryDark,
+    background = canvasDark,
+    surface = cardDark,
+    surfaceVariant = subSurfaceDark,
+    outlineVariant = borderDark,
+    onBackground = onSurfaceDark,
+    onSurface = onSurfaceDark,
+    onSurfaceVariant = onSurfaceVariantDark
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = primaryLight,
     primaryContainer = primaryContainerLight,
     secondary = secondaryLight,
-    tertiary = tertiaryLight
+    tertiary = tertiaryLight,
+    background = canvasLight,
+    surface = cardLight,
+    surfaceVariant = subSurfaceLight,
+    outlineVariant = borderLight,
+    onBackground = onSurfaceLight,
+    onSurface = onSurfaceLight,
+    onSurfaceVariant = onSurfaceVariantLight
 )
 
 @Composable
 fun PiDeskTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -62,4 +59,3 @@ fun PiDeskTheme(
         content = content
     )
 }
-
