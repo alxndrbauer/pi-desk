@@ -18,3 +18,7 @@ apps/android/app/src/main/java/uniffi/
 
 # OS
 .DS_Store
+
+# Signing keys (never commit)
+*.jks
+*.keystore
