@@ -1,0 +1,4 @@
+[bindings.kotlin]
+android = true
+android_cleaner = true
+java_8_compatible = true

@@ -686,12 +686,6 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             value = portText,
                             onValueChange = { portText = it },
                             label = { Text("Port") },
-                            supportingText = if (keyFileTooLarge) {
-                                { Text(stringResource(R.string.ssh_key_too_large)) }
-                            } else {
-                                null
-                            },
-                            isError = keyFileTooLarge,
                             singleLine = true,
                             modifier = Modifier.weight(0.35f)
                         )
@@ -706,7 +700,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = usePassword,
-                            onClick = { usePassword = true },
+                            onClick = {
+                                usePassword = true
+                                keyFileTooLarge = false
+                            },
                             label = { Text("Password") }
                         )
                         FilterChip(
@@ -727,13 +724,22 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         }
                         OutlinedTextField(
                             value = privateKeyPem,
-                            onValueChange = { privateKeyPem = it },
+                            onValueChange = {
+                                privateKeyPem = it
+                                keyFileTooLarge = false
+                            },
                             label = { Text(stringResource(R.string.ssh_key_placeholder)) },
+                            supportingText = if (keyFileTooLarge) {
+                                { Text(stringResource(R.string.ssh_key_too_large)) }
+                            } else {
+                                null
+                            },
+                            isError = keyFileTooLarge,
                             minLines = 3,
                             maxLines = 5,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                         )
-                        if (privateKeyPem.isBlank()) {
+                        if (privateKeyPem.isBlank() && !keyFileTooLarge) {
                             Text(
                                 text = stringResource(R.string.ssh_key_required),
                                 style = MaterialTheme.typography.labelSmall,
