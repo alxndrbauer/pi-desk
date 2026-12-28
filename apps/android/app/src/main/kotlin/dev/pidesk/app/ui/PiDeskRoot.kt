@@ -16,7 +16,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -166,8 +168,20 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     icon = { Icon(Icons.Default.Build, contentDescription = null) },
                     label = {
                         val count = if (state.containers.isNotEmpty()) " (${state.containers.size})" else ""
-                        Text("${stringResource(R.string.tab_docker)}$count")
+                        Text("${stringResource(R.string.tab_docker)}$count", maxLines = 1)
                     }
+                )
+                NavigationBarItem(
+                    selected = state.activeTab == NavTab.SERVICES,
+                    onClick = { vm.selectTab(NavTab.SERVICES) },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_services), maxLines = 1) }
+                )
+                NavigationBarItem(
+                    selected = state.activeTab == NavTab.TERMINAL,
+                    onClick = { vm.selectTab(NavTab.TERMINAL) },
+                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_terminal), maxLines = 1) }
                 )
             }
         }
@@ -220,6 +234,20 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     onAction = vm::performContainerAction,
                     onSelectLogs = vm::selectContainerLogs,
                     onTogglePause = vm::toggleLogsPaused
+                )
+                NavTab.SERVICES -> ServicesScreen(
+                    services = state.services,
+                    selectedUnit = state.selectedServiceUnit,
+                    logs = state.serviceLogs,
+                    onRefresh = vm::refreshServices,
+                    onAction = vm::performServiceAction,
+                    onSelectLogs = vm::selectServiceLogs
+                )
+                NavTab.TERMINAL -> TerminalScreen(
+                    hostname = state.selectedHost?.hostname ?: "pi",
+                    lines = state.terminalLines,
+                    onSendCommand = vm::sendTerminalCommand,
+                    onClear = vm::clearTerminal
                 )
             }
         }

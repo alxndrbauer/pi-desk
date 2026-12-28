@@ -11,7 +11,9 @@ import dev.pidesk.app.model.DockerContainerDetails
 import dev.pidesk.app.model.LogLine
 import dev.pidesk.app.model.NetworkInterfaceStats
 import dev.pidesk.app.model.ProcessInfo
+import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
+import dev.pidesk.app.model.SystemdService
 import dev.pidesk.app.model.ThrottlingStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +38,10 @@ interface HostSession {
     suspend fun containerAction(id: String, action: ContainerAction)
     suspend fun fetchContainerLogs(id: String, tail: Int = 200): List<LogLine>
     fun streamContainerLogs(id: String, tail: Int = 200): Flow<LogLine>
+    suspend fun listServices(): List<SystemdService>
+    suspend fun serviceAction(unit: String, action: ServiceAction)
+    suspend fun fetchServiceLogs(unit: String, tail: Int = 200): List<LogLine>
+    suspend fun runTerminalCommand(command: String): String
     suspend fun reboot()
 }
 
@@ -285,5 +291,57 @@ class DemoHostSession(private val hostname: String) : HostSession {
 
     override suspend fun reboot() {
         // No-op in Demo mode
+    }
+
+    private val services = mutableListOf(
+        SystemdService("docker.service", "loaded", "active", "running", "Docker Application Container Engine", "enabled"),
+        SystemdService("ssh.service", "loaded", "active", "running", "OpenBSD Secure Shell server", "enabled"),
+        SystemdService("pihole-FTL.service", "loaded", "active", "running", "Pi-hole FTL DNS & DHCP daemon", "enabled"),
+        SystemdService("avahi-daemon.service", "loaded", "active", "running", "Avahi mDNS/DNS-SD Stack", "enabled"),
+        SystemdService("tailscaled.service", "loaded", "active", "running", "Tailscale node agent", "enabled"),
+        SystemdService("systemd-journald.service", "loaded", "active", "running", "Journal Logging Service", "static"),
+        SystemdService("nginx.service", "loaded", "inactive", "dead", "A high performance web server and reverse proxy", "disabled")
+    )
+
+    override suspend fun listServices(): List<SystemdService> = services.toList()
+
+    override suspend fun serviceAction(unit: String, action: ServiceAction) {
+        val idx = services.indexOfFirst { it.unit == unit }
+        if (idx >= 0) {
+            val s = services[idx]
+            services[idx] = when (action) {
+                ServiceAction.START, ServiceAction.RESTART, ServiceAction.RELOAD ->
+                    s.copy(activeState = "active", subState = "running")
+                ServiceAction.STOP ->
+                    s.copy(activeState = "inactive", subState = "dead")
+                ServiceAction.ENABLE -> s.copy(enabledState = "enabled")
+                ServiceAction.DISABLE -> s.copy(enabledState = "disabled")
+            }
+        }
+    }
+
+    override suspend fun fetchServiceLogs(unit: String, tail: Int): List<LogLine> {
+        return listOf(
+            LogLine("2026-12-28T14:10:02+0100", "stdout", "systemd[1]: Starting $unit..."),
+            LogLine("2026-12-28T14:10:03+0100", "stdout", "systemd[1]: Started $unit."),
+            LogLine("2026-12-28T14:12:19+0100", "stdout", "$unit: Health check passed (tick $tick)")
+        ).takeLast(tail)
+    }
+
+    override suspend fun runTerminalCommand(command: String): String {
+        val trimmed = command.trim()
+        return when (trimmed) {
+            "" -> ""
+            "help" -> "Available demo commands: uname -a, uptime, whoami, pwd, df -h, free -h, docker ps, systemctl"
+            "uname -a" -> "Linux $hostname 6.6.51+rpt-rpi-2712 #1 SMP PREEMPT aarch64 GNU/Linux"
+            "uptime" -> " 15:05:12 up 14 days, 6:12,  1 user,  load average: 0.78, 0.72, 0.65"
+            "whoami" -> "pi"
+            "pwd" -> "/home/pi"
+            "df -h" -> "Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p2  239G   79G  160G  33% /"
+            "free -h" -> "Mem:           8.0Gi       3.9Gi       1.8Gi       4.1Gi available"
+            "docker ps" -> "CONTAINER ID   IMAGE                                      STATUS\na1b2c3d4e5f6   ghcr.io/home-assistant/home-assistant    Up 6 days (healthy)"
+            "systemctl", "systemctl --failed" -> "0 loaded units listed."
+            else -> "bash: $trimmed: simulated command executed"
+        }
     }
 }

@@ -19,7 +19,9 @@ import dev.pidesk.app.model.DockerContainerDetails
 import dev.pidesk.app.model.HostProfile
 import dev.pidesk.app.model.LogLine
 import dev.pidesk.app.model.ProcessInfo
+import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
+import dev.pidesk.app.model.SystemdService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +32,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-enum class NavTab { OVERVIEW, PROCESSES, DOCKER }
+enum class NavTab { OVERVIEW, PROCESSES, DOCKER, SERVICES, TERMINAL }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 data class PiDeskUiState(
@@ -53,6 +55,10 @@ data class PiDeskUiState(
     val selectedContainerDetails: DockerContainerDetails? = null,
     val containerLogs: List<LogLine> = emptyList(),
     val logsPaused: Boolean = false,
+    val services: List<SystemdService> = emptyList(),
+    val selectedServiceUnit: String? = null,
+    val serviceLogs: List<LogLine> = emptyList(),
+    val terminalLines: List<String> = emptyList(),
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -200,6 +206,59 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(logsPaused = !it.logsPaused) }
     }
 
+    fun refreshServices() {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.listServices() }
+                .onSuccess { list -> _uiState.update { it.copy(services = list) } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun performServiceAction(unit: String, action: ServiceAction) {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.serviceAction(unit, action) }
+                .onSuccess {
+                    refreshServices()
+                    if (_uiState.value.selectedServiceUnit == unit) {
+                        selectServiceLogs(unit)
+                    }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun selectServiceLogs(unit: String?) {
+        _uiState.update { it.copy(selectedServiceUnit = unit, serviceLogs = emptyList()) }
+        val current = session ?: return
+        if (unit != null) {
+            viewModelScope.launch {
+                runCatching { current.fetchServiceLogs(unit, 200) }
+                    .onSuccess { lines -> _uiState.update { it.copy(serviceLogs = lines) } }
+                    .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+            }
+        }
+    }
+
+    fun sendTerminalCommand(command: String) {
+        val current = session ?: return
+        val host = _uiState.value.selectedHost?.hostname ?: "pi"
+        val promptLine = "pi@$host:~$ $command"
+        viewModelScope.launch {
+            val out = runCatching { current.runTerminalCommand(command) }
+                .getOrElse { "error: ${it.message}" }
+            _uiState.update { state ->
+                val added = if (out.isBlank()) listOf(promptLine) else listOf(promptLine, out)
+                state.copy(terminalLines = (state.terminalLines + added).takeLast(400))
+            }
+        }
+    }
+
+    fun clearTerminal() {
+        _uiState.update { it.copy(terminalLines = emptyList()) }
+    }
+
     fun rebootHost() {
         val current = session ?: return
         viewModelScope.launch {
@@ -213,6 +272,15 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         logStreamJob?.cancel()
         val host = _uiState.value.selectedHost ?: return
         session = DemoHostSession(host.hostname)
+        _uiState.update {
+            it.copy(
+                services = emptyList(),
+                selectedServiceUnit = null,
+                serviceLogs = emptyList(),
+                terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
+            )
+        }
+        refreshServices()
         if (host.mode == ConnectionMode.SSH) {
             _uiState.update {
                 it.copy(

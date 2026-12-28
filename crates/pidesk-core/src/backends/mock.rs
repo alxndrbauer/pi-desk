@@ -1,10 +1,10 @@
-use crate::backend::HostBackend;
+use crate::backend::{HostBackend, TerminalInput, TerminalSessionHandle};
 use async_trait::async_trait;
 use pidesk_domain::{
     BackendCapabilities, ContainerAction, ContainerHealth, ContainerMount, ContainerNetwork,
     ContainerState, DiskUsage, DockerContainer, DockerContainerDetails, LogLine,
-    NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, SystemAction, SystemMetrics,
-    ThrottlingStatus,
+    NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction,
+    SystemMetrics, SystemdService, ThrottlingStatus,
 };
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,6 +22,7 @@ struct DemoState {
     tx_total: u64,
     processes: Vec<ProcessInfo>,
     containers: Vec<DockerContainer>,
+    services: Vec<SystemdService>,
 }
 
 impl DemoPiBackend {
@@ -179,6 +180,65 @@ impl DemoPiBackend {
             },
         ];
 
+        let services = vec![
+            SystemdService {
+                unit: "docker.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "Docker Application Container Engine".into(),
+                enabled_state: Some("enabled".into()),
+            },
+            SystemdService {
+                unit: "ssh.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "OpenBSD Secure Shell server".into(),
+                enabled_state: Some("enabled".into()),
+            },
+            SystemdService {
+                unit: "pihole-FTL.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "Pi-hole FTL DNS & DHCP daemon".into(),
+                enabled_state: Some("enabled".into()),
+            },
+            SystemdService {
+                unit: "avahi-daemon.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "Avahi mDNS/DNS-SD Stack".into(),
+                enabled_state: Some("enabled".into()),
+            },
+            SystemdService {
+                unit: "tailscaled.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "Tailscale node agent".into(),
+                enabled_state: Some("enabled".into()),
+            },
+            SystemdService {
+                unit: "systemd-journald.service".into(),
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+                description: "Journal Logging Service".into(),
+                enabled_state: Some("static".into()),
+            },
+            SystemdService {
+                unit: "nginx.service".into(),
+                load_state: "loaded".into(),
+                active_state: "inactive".into(),
+                sub_state: "dead".into(),
+                description: "A high performance web server and reverse proxy".into(),
+                enabled_state: Some("disabled".into()),
+            },
+        ];
+
         Self {
             hostname,
             state: Mutex::new(DemoState {
@@ -187,6 +247,7 @@ impl DemoPiBackend {
                 tx_total: 3_800_000_000,
                 processes,
                 containers,
+                services,
             }),
         }
     }
@@ -205,8 +266,8 @@ impl HostBackend for DemoPiBackend {
         BackendCapabilities {
             supports_history: false,
             supports_push_alerts: false,
-            supports_terminal: false,
-            supports_systemd: false,
+            supports_terminal: true,
+            supports_systemd: true,
             supports_sftp: false,
             supports_gpio: false,
         }
@@ -484,6 +545,149 @@ impl HostBackend for DemoPiBackend {
             }
         });
         Ok(rx)
+    }
+
+    async fn list_services(&self) -> Result<Vec<SystemdService>, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        Ok(st.services.clone())
+    }
+
+    async fn service_action(
+        &self,
+        unit: &str,
+        action: ServiceAction,
+        _sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let svc = st
+            .services
+            .iter_mut()
+            .find(|s| s.unit == unit)
+            .ok_or_else(|| PiDeskError::CommandFailed {
+                exit_code: 5,
+                stderr: format!("Unit {unit} not found."),
+            })?;
+        match action {
+            ServiceAction::Start => {
+                svc.active_state = "active".into();
+                svc.sub_state = "running".into();
+            }
+            ServiceAction::Stop => {
+                svc.active_state = "inactive".into();
+                svc.sub_state = "dead".into();
+            }
+            ServiceAction::Restart | ServiceAction::Reload => {
+                svc.active_state = "active".into();
+                svc.sub_state = "running".into();
+            }
+            ServiceAction::Enable => {
+                svc.enabled_state = Some("enabled".into());
+            }
+            ServiceAction::Disable => {
+                svc.enabled_state = Some("disabled".into());
+            }
+        }
+        Ok(())
+    }
+
+    async fn fetch_service_logs(&self, unit: &str, tail: u32) -> Result<Vec<LogLine>, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let lines = vec![
+            LogLine {
+                timestamp: Some("2026-12-28T14:10:02+0100".into()),
+                stream: "stdout".into(),
+                message: format!("systemd[1]: Starting {unit}..."),
+            },
+            LogLine {
+                timestamp: Some("2026-12-28T14:10:03+0100".into()),
+                stream: "stdout".into(),
+                message: format!("systemd[1]: Started {unit}."),
+            },
+            LogLine {
+                timestamp: Some("2026-12-28T14:12:19+0100".into()),
+                stream: "stdout".into(),
+                message: format!("{unit}: Health check passed (tick {})", st.tick),
+            },
+        ];
+        let limit = tail.max(1) as usize;
+        if lines.len() > limit {
+            Ok(lines[lines.len() - limit..].to_vec())
+        } else {
+            Ok(lines)
+        }
+    }
+
+    async fn open_terminal(&self, _cols: u32, _rows: u32) -> Result<TerminalSessionHandle, PiDeskError> {
+        let hostname = self.hostname.clone();
+        let (input_tx, mut input_rx) = mpsc::channel::<TerminalInput>(64);
+        let (output_tx, output_rx) = mpsc::channel::<Vec<u8>>(128);
+
+        tokio::spawn(async move {
+            let prompt = format!("pi@{hostname}:~$ ");
+            let banner = format!(
+                "Pi-Desk Demo Shell ({hostname}) — type 'help' for sample commands.\n{prompt}"
+            );
+            if output_tx.send(banner.into_bytes()).await.is_err() {
+                return;
+            }
+
+            let mut line_buf = String::new();
+            while let Some(cmd) = input_rx.recv().await {
+                match cmd {
+                    TerminalInput::Data(bytes) => {
+                        if bytes.contains(&0x03) {
+                            line_buf.clear();
+                            if output_tx.send(format!("^C\n{prompt}").into_bytes()).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        line_buf.push_str(&String::from_utf8_lossy(&bytes));
+                        while let Some(pos) = line_buf.find('\n') {
+                            let command = line_buf[..pos].trim().to_string();
+                            line_buf.drain(..=pos);
+                            let response = match command.as_str() {
+                                "" => String::new(),
+                                "help" => "Available demo commands: uname -a, uptime, whoami, pwd, df -h, free -h, docker ps, systemctl, exit\n".into(),
+                                "uname -a" => format!("Linux {hostname} 6.6.51+rpt-rpi-2712 #1 SMP PREEMPT aarch64 GNU/Linux\n"),
+                                "uptime" => " 15:05:12 up 14 days, 6:12,  1 user,  load average: 0.78, 0.72, 0.65\n".into(),
+                                "whoami" => "pi\n".into(),
+                                "pwd" => "/home/pi\n".into(),
+                                "df -h" => "Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p2  239G   79G  160G  33% /\n".into(),
+                                "free -h" => "               total        used        free      shared  buff/cache   available\nMem:           8.0Gi       3.9Gi       1.8Gi        64Mi       2.3Gi       4.1Gi\n".into(),
+                                "docker ps" => "CONTAINER ID   IMAGE                                      STATUS\na1b2c3d4e5f6   ghcr.io/home-assistant/home-assistant    Up 6 days (healthy)\n".into(),
+                                "systemctl" | "systemctl --failed" => "0 loaded units listed.\n".into(),
+                                "exit" => {
+                                    let _ = output_tx.send(b"logout\n".to_vec()).await;
+                                    return;
+                                }
+                                other => format!("bash: {other}: simulated command executed\n"),
+                            };
+                            let out = format!("{response}{prompt}");
+                            if output_tx.send(out.into_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    TerminalInput::Resize { .. } => {}
+                    TerminalInput::Close => break,
+                }
+            }
+        });
+
+        Ok(TerminalSessionHandle {
+            input_tx,
+            output_rx,
+        })
     }
 
     async fn system_action(

@@ -1,8 +1,9 @@
-use crate::backend::HostBackend;
+use crate::backend::{HostBackend, TerminalSessionHandle};
 use async_trait::async_trait;
 use pidesk_domain::{
     BackendCapabilities, ContainerAction, DockerContainer, DockerContainerDetails, HostProfile,
-    LogLine, PiDeskError, ProcessInfo, ProcessSignal, SystemAction, SystemMetrics,
+    LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
+    SystemdService,
 };
 use tokio::sync::mpsc;
 
@@ -76,6 +77,35 @@ impl HostBackend for AgentBackend {
         _id: &str,
         _tail: u32,
     ) -> Result<mpsc::Receiver<LogLine>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn list_services(&self) -> Result<Vec<SystemdService>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn service_action(
+        &self,
+        _unit: &str,
+        _action: ServiceAction,
+        _sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn fetch_service_logs(
+        &self,
+        _unit: &str,
+        _tail: u32,
+    ) -> Result<Vec<LogLine>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn open_terminal(
+        &self,
+        _cols: u32,
+        _rows: u32,
+    ) -> Result<TerminalSessionHandle, PiDeskError> {
         Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
     }
 

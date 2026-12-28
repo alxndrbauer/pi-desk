@@ -1,9 +1,24 @@
 use async_trait::async_trait;
 use pidesk_domain::{
     BackendCapabilities, ContainerAction, DockerContainer, DockerContainerDetails, LogLine,
-    PiDeskError, ProcessInfo, ProcessSignal, SystemAction, SystemMetrics,
+    PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
+    SystemdService,
 };
 use tokio::sync::mpsc;
+
+/// Input event sent to an interactive remote PTY session.
+#[derive(Debug, Clone)]
+pub enum TerminalInput {
+    Data(Vec<u8>),
+    Resize { cols: u32, rows: u32 },
+    Close,
+}
+
+/// Active interactive terminal channel handles.
+pub struct TerminalSessionHandle {
+    pub input_tx: mpsc::Sender<TerminalInput>,
+    pub output_rx: mpsc::Receiver<Vec<u8>>,
+}
 
 /// Unified async backend trait for Pi-Desk.
 ///
@@ -37,6 +52,19 @@ pub trait HostBackend: Send + Sync {
         id: &str,
         tail: u32,
     ) -> Result<mpsc::Receiver<LogLine>, PiDeskError>;
+
+    async fn list_services(&self) -> Result<Vec<SystemdService>, PiDeskError>;
+
+    async fn service_action(
+        &self,
+        unit: &str,
+        action: ServiceAction,
+        sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError>;
+
+    async fn fetch_service_logs(&self, unit: &str, tail: u32) -> Result<Vec<LogLine>, PiDeskError>;
+
+    async fn open_terminal(&self, cols: u32, rows: u32) -> Result<TerminalSessionHandle, PiDeskError>;
 
     async fn system_action(
         &self,

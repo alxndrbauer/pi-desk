@@ -3,10 +3,12 @@
 "sidebar.discovered" = "LAN Discovered (mDNS)";
 "sidebar.views" = "Views";
 "sidebar.roadmap" = "Planned (v2+)";
-"sidebar.roadmap.items" = "SSH Terminal · systemd · SFTP · GPIO · Pi-Agent · QR Export";
+"sidebar.roadmap.items" = "SFTP · GPIO · Pi-Agent · QR Export";
 "tab.overview" = "Overview";
 "tab.processes" = "Processes";
-"tab.docker" = "Docker & Logs";
+"tab.docker" = "Docker";
+"tab.services" = "Services";
+"tab.terminal" = "Terminal";
 "action.add_host" = "Add Host";
 "action.reboot" = "Reboot";
 "action.shutdown" = "Shutdown";
@@ -61,5 +63,17 @@
 "docker.lines" = "lines";
 "docker.no_logs" = "No log entries yet";
 "docker.lifecycle" = "Status & Lifecycle";
+"services.search" = "Filter services...";
+"services.all_units" = "All Services";
+"services.filter.all" = "All";
+"services.filter.active" = "Active";
+"services.filter.failed" = "Failed";
+"services.filter.inactive" = "Inactive";
+"services.reload" = "Reload";
+"terminal.connected" = "Connected";
+"terminal.disconnected" = "Disconnected";
+"terminal.placeholder" = "Enter command…";
+"terminal.reconnect" = "Reconnect";
+"terminal.clear" = "Clear";
 
 

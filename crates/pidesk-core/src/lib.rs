@@ -6,6 +6,6 @@ pub mod discovery;
 pub mod parsers;
 pub mod ring_buffer;
 
-pub use backend::HostBackend;
+pub use backend::{HostBackend, TerminalInput, TerminalSessionHandle};
 pub use pidesk_domain as domain;
 pub use ring_buffer::RollingMetricsBuffer;

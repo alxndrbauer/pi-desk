@@ -1,12 +1,12 @@
 use pidesk_core::backends::{DemoPiBackend, SshBackend};
 use pidesk_core::discovery::scan_lan_ssh_hosts;
 use pidesk_core::parsers::{parse_ssh_config, resolve_ssh_config_for_target};
-use pidesk_core::{HostBackend, RollingMetricsBuffer};
+use pidesk_core::{HostBackend, RollingMetricsBuffer, TerminalInput};
 use pidesk_domain::{
     AuthMethod, BackendCapabilities, ConnectionMode, ContainerAction, ContainerHealth,
     ContainerMount, ContainerNetwork, ContainerState, DiscoveredHost, DiskUsage, DockerContainer,
     DockerContainerDetails, HostProfile, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo,
-    ProcessSignal, SystemAction, SystemMetrics, ThrottlingStatus,
+    ProcessSignal, ServiceAction, SystemAction, SystemMetrics, SystemdService, ThrottlingStatus,
 };
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
@@ -785,5 +785,185 @@ impl PiDeskSession {
         self.rt
             .block_on(self.backend.system_action(act, sudo_password.as_deref()))
             .map_err(FfiError::from)
+    }
+
+    pub fn list_services(&self) -> Result<Vec<FfiSystemdService>, FfiError> {
+        let list = self
+            .rt
+            .block_on(self.backend.list_services())
+            .map_err(FfiError::from)?;
+        Ok(list.into_iter().map(Into::into).collect())
+    }
+
+    pub fn service_action(
+        &self,
+        unit: String,
+        action: FfiServiceAction,
+        sudo_password: Option<String>,
+    ) -> Result<(), FfiError> {
+        let act = match action {
+            FfiServiceAction::Start => ServiceAction::Start,
+            FfiServiceAction::Stop => ServiceAction::Stop,
+            FfiServiceAction::Restart => ServiceAction::Restart,
+            FfiServiceAction::Reload => ServiceAction::Reload,
+            FfiServiceAction::Enable => ServiceAction::Enable,
+            FfiServiceAction::Disable => ServiceAction::Disable,
+        };
+        self.rt
+            .block_on(
+                self.backend
+                    .service_action(&unit, act, sudo_password.as_deref()),
+            )
+            .map_err(FfiError::from)
+    }
+
+    pub fn fetch_service_logs(&self, unit: String, tail: u32) -> Result<Vec<FfiLogLine>, FfiError> {
+        let lines = self
+            .rt
+            .block_on(self.backend.fetch_service_logs(&unit, tail))
+            .map_err(FfiError::from)?;
+        Ok(lines.into_iter().map(Into::into).collect())
+    }
+
+    pub fn open_terminal(
+        &self,
+        cols: u32,
+        rows: u32,
+    ) -> Result<Arc<FfiTerminalSession>, FfiError> {
+        let handle = self
+            .rt
+            .block_on(self.backend.open_terminal(cols, rows))
+            .map_err(FfiError::from)?;
+        Ok(Arc::new(FfiTerminalSession {
+            rt: self.rt.clone(),
+            input_tx: Mutex::new(Some(handle.input_tx)),
+            output_rx: Mutex::new(Some(handle.output_rx)),
+        }))
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSystemdService {
+    pub unit: String,
+    pub load_state: String,
+    pub active_state: String,
+    pub sub_state: String,
+    pub description: String,
+    pub enabled_state: Option<String>,
+}
+
+impl From<SystemdService> for FfiSystemdService {
+    fn from(s: SystemdService) -> Self {
+        Self {
+            unit: s.unit,
+            load_state: s.load_state,
+            active_state: s.active_state,
+            sub_state: s.sub_state,
+            description: s.description,
+            enabled_state: s.enabled_state,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiServiceAction {
+    Start,
+    Stop,
+    Restart,
+    Reload,
+    Enable,
+    Disable,
+}
+
+/// Interactive SSH PTY terminal handle exposed over UniFFI.
+#[derive(uniffi::Object)]
+pub struct FfiTerminalSession {
+    rt: Arc<Runtime>,
+    input_tx: Mutex<Option<mpsc::Sender<TerminalInput>>>,
+    output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+}
+
+#[uniffi::export]
+impl FfiTerminalSession {
+    pub fn write_text(&self, text: String) -> Result<(), FfiError> {
+        self.write_bytes(text.into_bytes())
+    }
+
+    pub fn write_bytes(&self, data: Vec<u8>) -> Result<(), FfiError> {
+        let tx = self
+            .input_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| FfiError::ConnectionFailed {
+                msg: "Terminal closed".into(),
+            })?;
+        self.rt
+            .block_on(tx.send(TerminalInput::Data(data)))
+            .map_err(|e| FfiError::ConnectionFailed { msg: e.to_string() })
+    }
+
+    pub fn resize(&self, cols: u32, rows: u32) -> Result<(), FfiError> {
+        let tx = self
+            .input_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| FfiError::ConnectionFailed {
+                msg: "Terminal closed".into(),
+            })?;
+        self.rt
+            .block_on(tx.send(TerminalInput::Resize { cols, rows }))
+            .map_err(|e| FfiError::ConnectionFailed { msg: e.to_string() })
+    }
+
+    pub fn read_output(&self, timeout_ms: u64) -> Vec<u8> {
+        let Ok(mut guard) = self.output_rx.lock() else {
+            return vec![];
+        };
+        let Some(rx) = guard.as_mut() else {
+            return vec![];
+        };
+
+        let mut out = Vec::new();
+        let first = self.rt.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx.recv()).await
+        });
+
+        match first {
+            Ok(Some(chunk)) => out.extend_from_slice(&chunk),
+            Ok(None) => {
+                *guard = None;
+                return out;
+            }
+            Err(_) => return out,
+        }
+
+        while out.len() < 32_768 {
+            match rx.try_recv() {
+                Ok(chunk) => out.extend_from_slice(&chunk),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    *guard = None;
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.output_rx.lock().map(|g| g.is_none()).unwrap_or(true)
+    }
+
+    pub fn close(&self) {
+        if let Ok(mut tx_guard) = self.input_tx.lock() {
+            if let Some(tx) = tx_guard.take() {
+                let _ = self.rt.block_on(tx.send(TerminalInput::Close));
+            }
+        }
+        if let Ok(mut rx_guard) = self.output_rx.lock() {
+            *rx_guard = None;
+        }
     }
 }

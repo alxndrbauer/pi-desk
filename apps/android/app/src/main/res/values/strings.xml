@@ -3,6 +3,8 @@
     <string name="tab_overview">Overview</string>
     <string name="tab_processes">Processes</string>
     <string name="tab_docker">Docker</string>
+    <string name="tab_services">Services</string>
+    <string name="tab_terminal">Terminal</string>
     <string name="action_add_host">Add Host</string>
     <string name="action_reboot">Reboot</string>
     <string name="action_kill">Kill</string>
@@ -29,7 +31,7 @@
     <string name="search_processes">Filter processes…</string>
     <string name="search_logs">Filter logs…</string>
     <string name="discovered_lan">LAN Discovered (mDNS)</string>
-    <string name="planned_v2">Planned (v2+): SSH Terminal · systemd · SFTP · GPIO · Pi-Agent · QR Export</string>
+    <string name="planned_v2">Planned (v2+): SFTP · GPIO · Pi-Agent · QR Export</string>
     <string name="docker_all_containers">All Containers</string>
     <string name="docker_search">Filter containers…</string>
     <string name="docker_live">Live</string>
@@ -49,4 +51,12 @@
     <string name="sort_cpu">CPU</string>
     <string name="sort_ram">RAM</string>
     <string name="sort_pid">PID</string>
+    <string name="services_search">Filter services…</string>
+    <string name="services_all">All</string>
+    <string name="services_active">Active</string>
+    <string name="services_failed">Failed</string>
+    <string name="services_inactive">Inactive</string>
+    <string name="terminal_placeholder">Enter command…</string>
+    <string name="terminal_clear">Clear</string>
+    <string name="terminal_send">Send</string>
 </resources>

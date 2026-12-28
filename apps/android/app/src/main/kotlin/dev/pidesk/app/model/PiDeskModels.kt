@@ -154,3 +154,14 @@ data class LogLine(
     val stream: String,
     val message: String
 )
+
+enum class ServiceAction { START, STOP, RESTART, RELOAD, ENABLE, DISABLE }
+
+data class SystemdService(
+    val unit: String,
+    val loadState: String,
+    val activeState: String,
+    val subState: String,
+    val description: String,
+    val enabledState: String?
+)

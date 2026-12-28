@@ -1,7 +1,7 @@
 use pidesk_domain::{
     AuthMethod, ConnectionMode, ContainerHealth, ContainerMount, ContainerNetwork, ContainerState,
     DiskUsage, DockerContainer, DockerContainerDetails, HostProfile, LogLine, NetworkInterfaceStats,
-    PiDeskError, ProcessInfo, ThrottlingStatus,
+    PiDeskError, ProcessInfo, SystemdService, ThrottlingStatus,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -1007,6 +1007,107 @@ pub fn resolve_ssh_config_for_target(
     })
 }
 
+/// Parses `systemctl list-units --type=service --all --no-pager --no-legend --plain`
+/// combined with `systemctl list-unit-files --type=service --no-pager --no-legend`.
+pub fn parse_systemctl_units(units_output: &str, unit_files_output: &str) -> Vec<SystemdService> {
+    let mut enabled_map: HashMap<String, String> = HashMap::new();
+    for line in unit_files_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(unit) = parts.next() else { continue };
+        let Some(state) = parts.next() else { continue };
+        enabled_map.insert(unit.to_string(), state.to_string());
+    }
+
+    let mut services = Vec::new();
+    for line in units_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut iter = trimmed.split_whitespace();
+        let Some(unit) = iter.next() else { continue };
+        let Some(load_state) = iter.next() else { continue };
+        let Some(active_state) = iter.next() else { continue };
+        let Some(sub_state) = iter.next() else { continue };
+
+        // Extract description after the 4th whitespace-delimited token from `trimmed`.
+        let mut token_count = 0;
+        let mut in_space = true;
+        let mut desc_start = trimmed.len();
+        for (idx, ch) in trimmed.char_indices() {
+            if ch.is_whitespace() {
+                if !in_space && token_count == 4 {
+                    desc_start = idx;
+                    break;
+                }
+                in_space = true;
+            } else {
+                if in_space {
+                    token_count += 1;
+                }
+                in_space = false;
+            }
+        }
+        let description = if desc_start < trimmed.len() {
+            trimmed[desc_start..].trim().to_string()
+        } else {
+            String::new()
+        };
+
+        let enabled_state = enabled_map.get(unit).cloned();
+        services.push(SystemdService {
+            unit: unit.to_string(),
+            load_state: load_state.to_string(),
+            active_state: active_state.to_string(),
+            sub_state: sub_state.to_string(),
+            description,
+            enabled_state,
+        });
+    }
+    services
+}
+
+/// Parses `journalctl -u <unit> -n <tail> --no-pager -o short-iso` output into [`LogLine`] entries.
+pub fn parse_journalctl_output(input: &str) -> Vec<LogLine> {
+    input
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let trimmed = line.trim_end();
+            let (timestamp, message) = if let Some((ts, msg)) = trimmed.split_once(' ') {
+                if ts.len() >= 19 && ts.contains('T') {
+                    (Some(ts.to_string()), msg.trim_start().to_string())
+                } else {
+                    (None, trimmed.to_string())
+                }
+            } else {
+                (None, trimmed.to_string())
+            };
+
+            let upper = message.to_ascii_uppercase();
+            let stream = if upper.contains("ERROR")
+                || upper.contains("FATAL")
+                || upper.contains("FAILED")
+                || upper.contains("CRIT")
+            {
+                "stderr".to_string()
+            } else {
+                "stdout".to_string()
+            };
+
+            LogLine {
+                timestamp,
+                stream,
+                message,
+            }
+        })
+        .collect()
+}
+
 /// Parses `docker logs --timestamps` lines into [`LogLine`] entries.
 pub fn parse_docker_log_lines(input: &str, stream: &str) -> Vec<LogLine> {
     input
@@ -1266,5 +1367,41 @@ Host *
                 has_passphrase: false
             }
         );
+    }
+
+    #[test]
+    fn parses_systemd_units_and_journalctl() {
+        let units = "\
+docker.service   loaded active running Docker Application Container Engine
+ssh.service      loaded active running OpenBSD Secure Shell server
+nginx.service    loaded failed failed  A high performance web server
+";
+        let files = "\
+docker.service enabled
+ssh.service enabled
+nginx.service disabled
+";
+        let parsed = parse_systemctl_units(units, files);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].unit, "docker.service");
+        assert_eq!(parsed[0].active_state, "active");
+        assert_eq!(parsed[0].sub_state, "running");
+        assert_eq!(
+            parsed[0].description,
+            "Docker Application Container Engine"
+        );
+        assert_eq!(parsed[0].enabled_state.as_deref(), Some("enabled"));
+        assert_eq!(parsed[2].active_state, "failed");
+        assert_eq!(parsed[2].enabled_state.as_deref(), Some("disabled"));
+
+        let journal = "\
+2026-12-28T14:55:01+0100 raspberrypi dockerd[912]: time=\"2026-12-28T14:55:01Z\" level=info msg=\"Container started\"
+2026-12-28T14:55:02+0100 raspberrypi nginx[1204]: ERROR bind() to 0.0.0.0:80 failed
+";
+        let logs = parse_journalctl_output(journal);
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].timestamp.as_deref(), Some("2026-12-28T14:55:01+0100"));
+        assert_eq!(logs[0].stream, "stdout");
+        assert_eq!(logs[1].stream, "stderr");
     }
 }

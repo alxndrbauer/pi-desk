@@ -177,6 +177,10 @@ struct MainDashboardView: View {
                         ProcessesView(appState: appState)
                     case .docker:
                         DockerView(appState: appState)
+                    case .services:
+                        ServicesView(appState: appState)
+                    case .terminal:
+                        TerminalView(appState: appState)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -195,10 +199,7 @@ struct MainDashboardView: View {
         .sheet(isPresented: $appState.showAddHostSheet) {
             AddHostSheet(appState: appState)
         }
-        .sheet(item: Binding(
-            get: { appState.pendingSudoAction.map { SudoPromptWrapper(action: $0) } },
-            set: { if $0 == nil { appState.pendingSudoAction = nil } }
-        )) { _ in
+        .sheet(item: $appState.pendingSudoRequest) { _ in
             SudoPromptSheet(appState: appState)
         }
         .alert(
@@ -378,7 +379,8 @@ private struct WorkspaceTopBar: View {
             FloatingTabBar(
                 selection: $appState.selectedSection,
                 processCount: appState.processes.count,
-                runningContainerCount: runningContainersCount
+                runningContainerCount: runningContainersCount,
+                serviceCount: appState.services.count
             )
 
             Spacer()
@@ -428,11 +430,6 @@ private struct WorkspaceTopBar: View {
     }
 }
 
-private struct SudoPromptWrapper: Identifiable {
-    let id = UUID()
-    let action: FfiSystemAction
-}
-
 private struct SudoPromptSheet: View {
     var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -449,7 +446,7 @@ private struct SudoPromptSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") {
-                    appState.pendingSudoAction = nil
+                    appState.pendingSudoRequest = nil
                     dismiss()
                 }
                 Button(L("sudo.run")) {

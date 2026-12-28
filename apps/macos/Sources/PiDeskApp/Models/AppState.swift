@@ -36,6 +36,8 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     case overview
     case processes
     case docker
+    case services
+    case terminal
 
     var id: String { rawValue }
 
@@ -44,6 +46,8 @@ enum DashboardSection: String, CaseIterable, Identifiable {
         case .overview: return L("tab.overview")
         case .processes: return L("tab.processes")
         case .docker: return L("tab.docker")
+        case .services: return L("tab.services")
+        case .terminal: return L("tab.terminal")
         }
     }
 
@@ -52,6 +56,20 @@ enum DashboardSection: String, CaseIterable, Identifiable {
         case .overview: return "gauge.with.dots.needle.67percent"
         case .processes: return "list.bullet.rectangle"
         case .docker: return "shippingbox"
+        case .services: return "gearshape.2"
+        case .terminal: return "terminal"
+        }
+    }
+}
+
+enum PendingSudoRequest: Identifiable {
+    case system(FfiSystemAction)
+    case service(unit: String, action: FfiServiceAction)
+
+    var id: String {
+        switch self {
+        case let .system(act): return "sys-\(act)"
+        case let .service(unit, act): return "svc-\(unit)-\(act)"
         }
     }
 }
@@ -107,6 +125,14 @@ final class AppState {
     var containerLogs: [FfiLogLine] = []
     var logsPaused: Bool = false
 
+    var services: [FfiSystemdService] = []
+    var selectedServiceUnit: String?
+    var serviceLogs: [FfiLogLine] = []
+    var isLoadingServiceLogs: Bool = false
+
+    var terminalOutput: String = ""
+    var isTerminalConnected: Bool = false
+
     var lastError: String?
     var isConnecting: Bool = false
     var showSshConfigPrompt: Bool = false
@@ -118,7 +144,7 @@ final class AppState {
     var prefillKeyPath: String = "~/.ssh/id_ed25519"
     var prefillAuthMethod: FfiAuthMethod = .sshAgent
     var pendingHostKeyPrompt: HostKeyPrompt?
-    var pendingSudoAction: FfiSystemAction?
+    var pendingSudoRequest: PendingSudoRequest?
     var themePreference: ThemePreference = ThemePreference(
         rawValue: UserDefaults.standard.string(forKey: "pidesk.theme") ?? "system"
     ) ?? .system
@@ -129,6 +155,8 @@ final class AppState {
     private var pollTask: Task<Void, Never>?
     private var logStreamTask: Task<Void, Never>?
     private var activeLogStream: FfiLogStream?
+    private var terminalReadTask: Task<Void, Never>?
+    private var activeTerminal: FfiTerminalSession?
     private var prevContainerCounters: [String: ContainerCounterSnapshot] = [:]
 
     var selectedHost: SavedHost? {
@@ -162,6 +190,7 @@ final class AppState {
     func connectSelectedHost() {
         pollTask?.cancel()
         stopLogStream()
+        closeTerminal()
         lastError = nil
         currentMetrics = nil
         history = []
@@ -172,6 +201,10 @@ final class AppState {
         selectedContainerId = nil
         selectedContainerDetails = nil
         containerLogs = []
+        services = []
+        selectedServiceUnit = nil
+        serviceLogs = []
+        terminalOutput = ""
 
         guard let host = selectedHost else { return }
 
@@ -485,7 +518,7 @@ final class AppState {
                 }.value
             } catch let ffiErr as FfiError {
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoAction = action
+                    self.pendingSudoRequest = .system(action)
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
@@ -495,9 +528,160 @@ final class AppState {
         }
     }
 
+    func refreshServices() {
+        guard let session else { return }
+        Task {
+            do {
+                let list = try await Task.detached(priority: .utility) {
+                    try session.listServices()
+                }.value
+                self.services = list
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func performServiceAction(unit: String, action: FfiServiceAction, sudoPassword: String? = nil) {
+        guard let session, let host = selectedHost else { return }
+        let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
+        let effectiveSudo = sudoPassword ?? storedSudo
+
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.serviceAction(unit: unit, action: action, sudoPassword: effectiveSudo)
+                }.value
+                refreshServices()
+                if selectedServiceUnit == unit {
+                    loadServiceLogs(unit: unit)
+                }
+            } catch let ffiErr as FfiError {
+                if case .SudoRequired = ffiErr {
+                    self.pendingSudoRequest = .service(unit: unit, action: action)
+                } else {
+                    self.lastError = ffiErr.localizedDescription
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func loadServiceLogs(unit: String, tail: UInt32 = 200) {
+        selectedServiceUnit = unit
+        isLoadingServiceLogs = true
+        guard let session else { return }
+        Task {
+            do {
+                let lines = try await Task.detached(priority: .userInitiated) {
+                    try session.fetchServiceLogs(unit: unit, tail: tail)
+                }.value
+                if self.selectedServiceUnit == unit {
+                    self.serviceLogs = lines
+                    self.isLoadingServiceLogs = false
+                }
+            } catch {
+                self.isLoadingServiceLogs = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func closeServiceDetail() {
+        selectedServiceUnit = nil
+        serviceLogs = []
+        isLoadingServiceLogs = false
+    }
+
+    func openTerminal(cols: UInt32 = 100, rows: UInt32 = 30) {
+        closeTerminal()
+        guard let session else { return }
+        Task {
+            do {
+                let term = try await Task.detached(priority: .userInitiated) {
+                    try session.openTerminal(cols: cols, rows: rows)
+                }.value
+                self.activeTerminal = term
+                self.isTerminalConnected = true
+                self.terminalReadTask = Task {
+                    while !Task.isCancelled {
+                        let chunk = await Task.detached(priority: .userInitiated) {
+                            term.readOutput(timeoutMs: 120)
+                        }.value
+                        if !chunk.isEmpty {
+                            let text = Self.cleanAnsiOutput(String(decoding: chunk, as: UTF8.self))
+                            self.appendTerminalText(text)
+                        }
+                        if term.isClosed() {
+                            self.isTerminalConnected = false
+                            break
+                        }
+                    }
+                }
+            } catch {
+                self.isTerminalConnected = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func sendTerminalCommand(_ line: String) {
+        guard let term = activeTerminal else { return }
+        let payload = line + "\n"
+        Task.detached(priority: .userInitiated) {
+            try? term.writeText(text: payload)
+        }
+    }
+
+    func sendTerminalRaw(_ bytes: [UInt8]) {
+        guard let term = activeTerminal else { return }
+        let data = Data(bytes)
+        Task.detached(priority: .userInitiated) {
+            try? term.writeBytes(data: data)
+        }
+    }
+
+    func clearTerminalOutput() {
+        terminalOutput = ""
+    }
+
+    func closeTerminal() {
+        terminalReadTask?.cancel()
+        terminalReadTask = nil
+        activeTerminal?.close()
+        activeTerminal = nil
+        isTerminalConnected = false
+    }
+
+    private func appendTerminalText(_ text: String) {
+        var next = terminalOutput + text
+        if next.count > 120_000 {
+            next = String(next.suffix(100_000))
+        }
+        terminalOutput = next
+    }
+
+    private static func cleanAnsiOutput(_ raw: String) -> String {
+        var s = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        s = s.replacingOccurrences(of: "\r", with: "")
+        // Strip ANSI CSI & OSC escape sequences cleanly for readable text output.
+        s = s.replacingOccurrences(
+            of: "\u{001B}\\[[0-9;?]*[ -/]*[@-~]",
+            with: "",
+            options: .regularExpression
+        )
+        s = s.replacingOccurrences(
+            of: "\u{001B}\\][^\u{0007}\u{001B}]*(\u{0007}|\u{001B}\\\\)",
+            with: "",
+            options: .regularExpression
+        )
+        return s
+    }
+
     func submitSudoPassword(_ password: String, saveInKeychain: Bool) {
-        guard let action = pendingSudoAction, let host = selectedHost else { return }
-        pendingSudoAction = nil
+        guard let request = pendingSudoRequest, let host = selectedHost else { return }
+        pendingSudoRequest = nil
         if saveInKeychain && !password.isEmpty {
             KeychainStore.saveSecret(password, for: "sudo:\(host.id)")
             if let idx = hosts.firstIndex(where: { $0.id == host.id }) {
@@ -505,7 +689,12 @@ final class AppState {
                 HostStore.save(hosts)
             }
         }
-        triggerSystemAction(action, sudoPassword: password)
+        switch request {
+        case let .system(action):
+            triggerSystemAction(action, sudoPassword: password)
+        case let .service(unit, action):
+            performServiceAction(unit: unit, action: action, sudoPassword: password)
+        }
     }
 
     private func startPolling() {

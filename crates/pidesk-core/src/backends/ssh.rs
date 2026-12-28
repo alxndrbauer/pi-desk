@@ -1,16 +1,17 @@
-use crate::backend::HostBackend;
+use crate::backend::{HostBackend, TerminalInput, TerminalSessionHandle};
 use crate::parsers::{
     compute_cpu_usage, compute_network_stats, parse_df_bytes, parse_docker_inspect_detail_json,
     parse_docker_inspect_summary, parse_docker_log_lines, parse_docker_ps_json,
-    parse_docker_stats_json, parse_loadavg, parse_meminfo, parse_proc_net_dev, parse_proc_stat,
-    parse_ps_output, parse_thermal_millicelsius, parse_vcgencmd_throttled, short_container_id,
-    CpuTimes, NetCounters,
+    parse_docker_stats_json, parse_journalctl_output, parse_loadavg, parse_meminfo,
+    parse_proc_net_dev, parse_proc_stat, parse_ps_output, parse_systemctl_units,
+    parse_thermal_millicelsius, parse_vcgencmd_throttled, short_container_id, CpuTimes,
+    NetCounters,
 };
 use async_trait::async_trait;
 use pidesk_domain::{
     AuthMethod, BackendCapabilities, ContainerAction, ContainerHealth, DockerContainer,
     DockerContainerDetails, HostKeyStatus, HostProfile, LogLine, PiDeskError, ProcessInfo,
-    ProcessSignal, SystemAction, SystemMetrics,
+    ProcessSignal, ServiceAction, SystemAction, SystemMetrics, SystemdService,
 };
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
@@ -308,6 +309,20 @@ async fn try_ssh_agent_auth(
     false
 }
 
+fn validate_unit_name(unit: &str) -> Result<(), PiDeskError> {
+    let trimmed = unit.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@' | ':'))
+    {
+        return Err(PiDeskError::InvalidInput(format!(
+            "Invalid systemd unit name: {unit}"
+        )));
+    }
+    Ok(())
+}
+
 fn shell_escape_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
@@ -318,8 +333,8 @@ impl HostBackend for SshBackend {
         BackendCapabilities {
             supports_history: false,
             supports_push_alerts: false,
-            supports_terminal: false,
-            supports_systemd: false,
+            supports_terminal: true,
+            supports_systemd: true,
             supports_sftp: false,
             supports_gpio: false,
         }
@@ -759,6 +774,157 @@ fi
             }
         });
         Ok(rx)
+    }
+
+    async fn list_services(&self) -> Result<Vec<SystemdService>, PiDeskError> {
+        let cmd = r#"
+echo "===UNITS==="
+systemctl list-units --type=service --all --no-pager --no-legend --plain 2>/dev/null || true
+echo "===FILES==="
+systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || true
+"#;
+        let stdout = self.exec_checked(cmd).await?;
+        let sections = split_sections(&stdout);
+        Ok(parse_systemctl_units(
+            sections.get("UNITS").map(String::as_str).unwrap_or(""),
+            sections.get("FILES").map(String::as_str).unwrap_or(""),
+        ))
+    }
+
+    async fn service_action(
+        &self,
+        unit: &str,
+        action: ServiceAction,
+        sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        validate_unit_name(unit)?;
+        let verb = match action {
+            ServiceAction::Start => "start",
+            ServiceAction::Stop => "stop",
+            ServiceAction::Restart => "restart",
+            ServiceAction::Reload => "reload",
+            ServiceAction::Enable => "enable",
+            ServiceAction::Disable => "disable",
+        };
+        let escaped_unit = shell_escape_single(unit.trim());
+        let cmd = if let Some(pw) = sudo_password {
+            format!(
+                "printf '%s\\n' {} | sudo -S systemctl {verb} {escaped_unit}",
+                shell_escape_single(pw)
+            )
+        } else {
+            format!("sudo -n systemctl {verb} {escaped_unit}")
+        };
+        let (code, _stdout, stderr) = self.exec_command(&cmd).await?;
+        if code != 0 {
+            let lower = stderr.to_ascii_lowercase();
+            if lower.contains("password") || lower.contains("sudo:") {
+                return Err(PiDeskError::SudoRequired(format!("{verb} {unit}")));
+            }
+            return Err(PiDeskError::CommandFailed {
+                exit_code: code,
+                stderr: stderr.trim().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn fetch_service_logs(&self, unit: &str, tail: u32) -> Result<Vec<LogLine>, PiDeskError> {
+        validate_unit_name(unit)?;
+        let cmd = format!(
+            "journalctl -u {} -n {} --no-pager -o short-iso",
+            shell_escape_single(unit.trim()),
+            tail.max(1)
+        );
+        let (code, stdout, stderr) = self.exec_command(&cmd).await?;
+        if code != 0 && stdout.trim().is_empty() {
+            return Err(PiDeskError::CommandFailed {
+                exit_code: code,
+                stderr: stderr.trim().to_string(),
+            });
+        }
+        Ok(parse_journalctl_output(&stdout))
+    }
+
+    async fn open_terminal(&self, cols: u32, rows: u32) -> Result<TerminalSessionHandle, PiDeskError> {
+        let mut channel = {
+            let guard = self.session.lock().await;
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+            handle
+                .channel_open_session()
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
+        };
+
+        channel
+            .request_pty(
+                false,
+                "xterm-256color",
+                cols.max(20),
+                rows.max(5),
+                0,
+                0,
+                &[],
+            )
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        channel
+            .request_shell(false)
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        let (input_tx, mut input_rx) = mpsc::channel::<TerminalInput>(64);
+        let (output_tx, output_rx) = mpsc::channel::<Vec<u8>>(128);
+
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    cmd = input_rx.recv() => {
+                        match cmd {
+                            Some(TerminalInput::Data(bytes)) => {
+                                if channel.data(&bytes[..]).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(TerminalInput::Resize { cols, rows }) => {
+                                let _ = channel.window_change(cols.max(20), rows.max(5), 0, 0).await;
+                            }
+                            Some(TerminalInput::Close) | None => {
+                                let _ = channel.close().await;
+                                break;
+                            }
+                        }
+                    }
+                    msg = channel.wait() => {
+                        let Some(msg) = msg else { break };
+                        match msg {
+                            ChannelMsg::Data { data } => {
+                                if output_tx.send(data.to_vec()).await.is_err() {
+                                    let _ = channel.close().await;
+                                    break;
+                                }
+                            }
+                            ChannelMsg::ExtendedData { data, .. } => {
+                                if output_tx.send(data.to_vec()).await.is_err() {
+                                    let _ = channel.close().await;
+                                    break;
+                                }
+                            }
+                            ChannelMsg::Eof | ChannelMsg::ExitStatus { .. } => break,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(TerminalSessionHandle {
+            input_tx,
+            output_rx,
+        })
     }
 
     async fn system_action(

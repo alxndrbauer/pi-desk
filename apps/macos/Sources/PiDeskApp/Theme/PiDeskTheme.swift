@@ -149,6 +149,7 @@ struct FloatingTabBar: View {
     @Binding var selection: DashboardSection
     var processCount: Int
     var runningContainerCount: Int
+    var serviceCount: Int = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -175,6 +176,15 @@ struct FloatingTabBar: View {
                                 )
                         } else if section == .docker && runningContainerCount > 0 {
                             Text("\(runningContainerCount)")
+                                .font(.caption2.monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    isSelected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08),
+                                    in: Capsule()
+                                )
+                        } else if section == .services && serviceCount > 0 {
+                            Text("\(serviceCount)")
                                 .font(.caption2.monospacedDigit())
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
