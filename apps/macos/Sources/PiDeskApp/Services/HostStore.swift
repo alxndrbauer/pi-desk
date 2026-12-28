@@ -100,7 +100,7 @@ enum HostStore {
 
     private static var fileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("PiDesk/hosts.json")
+        return appSupport.appendingPathComponent("\(AppEnvironment.appSupportFolderName)/hosts.json")
     }
 
     static func load() -> [SavedHost] {

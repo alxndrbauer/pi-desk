@@ -108,7 +108,7 @@ jobs:
           fi
           (
             cd apps/android
-            ./gradlew assembleGithubRelease -PpideskVersion="$VERSION" -PpideskVersionCode="$RUN_NUMBER"
+            ./gradlew assembleGithubRelease assembleFdroidRelease -PpideskVersion="$VERSION" -PpideskVersionCode="$RUN_NUMBER"
           )
           rm -f "$RUNNER_TEMP/pidesk-release.jks"
           if [[ -f apps/android/app/build/outputs/apk/github/release/app-github-release.apk ]]; then
@@ -116,12 +116,19 @@ jobs:
           else
             cp apps/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk Pi-Desk-android-release-unsigned.apk
           fi
-          unzip -l Pi-Desk-android-release*.apk | grep -q "lib/arm64-v8a/libpidesk_ffi.so"
-          unzip -l Pi-Desk-android-release*.apk | grep -q "lib/x86_64/libpidesk_ffi.so"
+          if [[ -f apps/android/app/build/outputs/apk/fdroid/release/app-fdroid-release.apk ]]; then
+            cp apps/android/app/build/outputs/apk/fdroid/release/app-fdroid-release.apk Pi-Desk-android-fdroid-release.apk
+          else
+            cp apps/android/app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk Pi-Desk-android-fdroid-release-unsigned.apk
+          fi
+          for apk in Pi-Desk-android-*.apk; do
+            unzip -l "$apk" | grep -q "lib/arm64-v8a/libpidesk_ffi.so"
+            unzip -l "$apk" | grep -q "lib/x86_64/libpidesk_ffi.so"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-apk
-          path: Pi-Desk-android-release*.apk
+          path: Pi-Desk-android-*.apk
 
   build-agent:
     name: Build Pi-Agent (${{ matrix.arch }})
@@ -183,7 +190,46 @@ jobs:
             See [CHANGELOG.md](https://github.com/alxndrbauer/pi-desk/blob/main/CHANGELOG.md) for the full list of changes.
 
             ### Downloads and Verification
-            - macOS (`Pi-Desk-macOS-universal.zip`): Ad-hoc signed universal app. If macOS Gatekeeper blocks the first launch, run `xattr -cr /Applications/Pi-Desk.app` or allow it in System Settings under Privacy & Security.
-            - Android (`app-github-release.apk`): Signed with SHA-256 certificate fingerprint `a665cf98b52cd9f6a126a1f119a5d89b49d219b852a6a94e5d5041816a0eaf23`.
+            - macOS (`Pi-Desk-macos-arm64.zip`): Ad-hoc signed Apple Silicon app. Or install via Homebrew with `brew install --cask --no-quarantine alxndrbauer/tap/pi-desk@beta` (or `pi-desk`). If Gatekeeper blocks the first launch, run `xattr -cr /Applications/Pi-Desk.app`.
+            - Android (`Pi-Desk-android-release.apk`): GitHub flavor with in-app update checks, signed with SHA-256 fingerprint `a665cf98b52cd9f6a126a1f119a5d89b49d219b852a6a94e5d5041816a0eaf23`.
+            - Android F-Droid / IzzyOnDroid (`Pi-Desk-android-fdroid-release.apk`): Same signing key without the in-app GitHub update check.
             - Optional Pi-Agent (`pidesk-agent-linux-*.tar.gz`): Install on your Raspberry Pi with `install-pidesk-agent.sh`.
             - Checksums and SLSA provenance: Verify downloads against `SHA256SUMS.txt` or with `gh attestation verify <asset> --owner alxndrbauer`.
+
+      - name: Update Homebrew Tap (optional)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN is not set; skipping Homebrew Tap update."
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA256=$(awk '/Pi-Desk-macos-arm64\.zip$/ {print $1}' release-assets/SHA256SUMS.txt)
+          if [[ -z "$SHA256" ]]; then
+            echo "Missing SHA256 for Pi-Desk-macos-arm64.zip" >&2
+            exit 1
+          fi
+          CASK_FILE="Casks/pi-desk.rb"
+          if [[ "$VERSION" == *-* ]]; then
+            CASK_FILE="Casks/pi-desk@beta.rb"
+          fi
+          TAP_DIR="$RUNNER_TEMP/homebrew-tap"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/alxndrbauer/homebrew-tap.git" "$TAP_DIR"
+          python3 - "$TAP_DIR/$CASK_FILE" "$VERSION" "$SHA256" <<'PY'
+          import pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          version, sha = sys.argv[2], sys.argv[3]
+          text = path.read_text()
+          text = re.sub(r'^  version ".*"$', f'  version "{version}"', text, flags=re.M)
+          text = re.sub(r'^  sha256 ".*"$', f'  sha256 "{sha}"', text, flags=re.M)
+          path.write_text(text)
+          PY
+          cd "$TAP_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add "$CASK_FILE"
+            git commit -m "chore: bump ${CASK_FILE#Casks/} to ${VERSION}"
+            git push origin main
+          fi

@@ -53,7 +53,13 @@ android {
   }
 
   buildTypes {
+    debug {
+      applicationIdSuffix = ".debug"
+      versionNameSuffix = "-dev"
+      resValue("string", "app_name", "Pi-Desk Dev")
+    }
     release {
+      resValue("string", "app_name", "Pi-Desk")
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -67,6 +73,7 @@ android {
     compose = true
     aidl = false
     buildConfig = true
+    resValues = true
     shaders = false
   }
 

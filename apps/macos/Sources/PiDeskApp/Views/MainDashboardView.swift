@@ -303,6 +303,14 @@ private struct SidebarBrandHeader: View {
             }
             Text("Pi-Desk")
                 .font(.headline.weight(.bold))
+            if AppEnvironment.isDev {
+                Text("DEV")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.18), in: Capsule())
+                    .foregroundStyle(Color.orange)
+            }
             Spacer()
             Button {
                 appState.showHostExportSheet = true

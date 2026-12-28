@@ -27,7 +27,7 @@ struct PiDeskApp: App {
     private let appState = AppState()
 
     var body: some Scene {
-        WindowGroup("Pi-Desk", id: "main") {
+        WindowGroup(AppEnvironment.appDisplayName, id: "main") {
             MainDashboardView(appState: appState)
                 .frame(minWidth: 820, minHeight: 600)
         }
@@ -44,7 +44,7 @@ struct PiDeskApp: App {
                     Text(String(format: "%.0f%%%@", m.cpuTotalPercent, tempText))
                         .monospacedDigit()
                 } else {
-                    Text("Pi-Desk")
+                    Text(AppEnvironment.appDisplayName)
                 }
             }
         }

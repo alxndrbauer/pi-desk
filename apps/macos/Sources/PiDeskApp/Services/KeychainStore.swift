@@ -4,7 +4,7 @@ import Security
 /// Wrapper around macOS Keychain for SSH passwords, key passphrases, sudo passwords,
 /// and TOFU SSH host-key fingerprints.
 enum KeychainStore {
-    private static let service = "dev.pidesk.app.credentials"
+    private static var service: String { AppEnvironment.keychainService }
 
     static func saveSecret(_ secret: String, for account: String) {
         guard let data = secret.data(using: .utf8) else { return }

@@ -45,6 +45,12 @@ pi-desk/
 
 ## Quick Start
 
+### Install via Homebrew (macOS)
+```bash
+brew tap alxndrbauer/tap
+brew install --cask --no-quarantine alxndrbauer/tap/pi-desk@beta
+```
+
 ### 1. Rust Workspace Tests and Lints
 ```bash
 cargo test --workspace --locked
@@ -53,16 +59,17 @@ cargo clippy --workspace --all-targets --locked
 
 ### 2. Build and Run macOS App
 ```bash
-./scripts/build-macos-app.sh
-open dist/Pi-Desk.app
+./scripts/build-macos-app.sh --dev
+open "dist/Pi-Desk Dev.app"
 ```
+`--dev` builds `Pi-Desk Dev.app` (`dev.pidesk.app.dev`) with separate hosts, Keychain entries, and defaults so local tests never touch an installed release build.
 
 ### 3. Build Android App
 ```bash
 cd apps/android
 ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew testGithubDebugUnitTest assembleGithubDebug
 ```
-See [`scripts/build-android-ffi.sh`](scripts/build-android-ffi.sh) for building native Rust `.so` libraries for Android.
+Debug builds use `dev.pidesk.app.debug` (`Pi-Desk Dev`) and install alongside the release APK. See [`scripts/build-android-ffi.sh`](scripts/build-android-ffi.sh) for building native Rust `.so` libraries for Android.
 
 ### 4. Run Optional Pi-Agent (on Raspberry Pi or `--demo`)
 ```bash

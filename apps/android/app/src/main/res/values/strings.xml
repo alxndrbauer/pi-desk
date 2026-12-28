@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_name">Pi-Desk</string>
     <string name="tab_overview">Overview</string>
     <string name="tab_processes">Processes</string>
     <string name="tab_docker">Docker</string>
