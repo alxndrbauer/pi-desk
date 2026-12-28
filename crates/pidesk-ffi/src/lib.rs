@@ -706,6 +706,32 @@ impl PiDeskSession {
         }))
     }
 
+    /// Creates and connects an agentless SSH session using an in-memory private key PEM.
+    #[uniffi::constructor]
+    pub fn new_ssh_with_pem(
+        profile: FfiHostProfile,
+        private_key_pem: String,
+        passphrase: Option<String>,
+        expected_fingerprint: Option<String>,
+    ) -> Result<Arc<Self>, FfiError> {
+        let rt = Arc::new(
+            Runtime::new().map_err(|e| FfiError::ConnectionFailed { msg: e.to_string() })?,
+        );
+        let domain_profile: HostProfile = profile.into();
+        let backend: Arc<dyn HostBackend> = Arc::new(SshBackend::new_with_pem(
+            domain_profile,
+            private_key_pem,
+            passphrase,
+            expected_fingerprint,
+        ));
+        rt.block_on(backend.connect()).map_err(FfiError::from)?;
+        Ok(Arc::new(Self {
+            rt,
+            backend,
+            history: Mutex::new(RollingMetricsBuffer::default()),
+        }))
+    }
+
     /// Creates and connects a Pi-Agent HTTP session with Bearer token authentication.
     #[uniffi::constructor]
     pub fn new_agent(profile: FfiHostProfile, token: String) -> Result<Arc<Self>, FfiError> {

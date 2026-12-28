@@ -215,7 +215,11 @@ jobs:
             CASK_FILE="Casks/pi-desk@beta.rb"
           fi
           TAP_DIR="$RUNNER_TEMP/homebrew-tap"
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/alxndrbauer/homebrew-tap.git" "$TAP_DIR"
+          AUTH_B64=$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}"
+          git clone "https://github.com/alxndrbauer/homebrew-tap.git" "$TAP_DIR"
           python3 - "$TAP_DIR/$CASK_FILE" "$VERSION" "$SHA256" <<'PY'
           import pathlib, re, sys
           path = pathlib.Path(sys.argv[1])

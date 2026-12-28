@@ -7,6 +7,7 @@ import dev.pidesk.app.model.HostProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 class HostExportCryptoTest {
     @Test
@@ -14,7 +15,7 @@ class HostExportCryptoTest {
         val hosts = listOf(
             HostProfile(
                 id = "pi-home",
-                name = "Homelab Pi 5",
+                name = "Homelab \"Pi 5\" \\ {test}",
                 hostname = "192.0.2.42",
                 port = 22,
                 username = "piuser",
@@ -27,13 +28,31 @@ class HostExportCryptoTest {
 
         val imported = HostExportCrypto.importHostsUri(uri, "correct-horse-battery")
         assertEquals(1, imported.size)
-        assertEquals("Homelab Pi 5", imported[0].name)
+        assertEquals("Homelab \"Pi 5\" \\ {test}", imported[0].name)
         assertEquals("192.0.2.42", imported[0].hostname)
 
         var failed = false
         try {
             HostExportCrypto.importHostsUri(uri, "wrong-passphrase")
         } catch (_: Exception) {
+            failed = true
+        }
+        assertTrue(failed)
+    }
+
+    @Test
+    fun rejectsShortSaltInEnvelope() {
+        val b64 = Base64.getEncoder()
+        val shortSalt = b64.encodeToString(ByteArray(8))
+        val nonce = b64.encodeToString(ByteArray(12))
+        val ct = b64.encodeToString(ByteArray(16))
+        val envelope = """{"v":1,"iter":210000,"salt":"$shortSalt","nonce":"$nonce","ct":"$ct"}"""
+        val b64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(envelope.toByteArray(Charsets.UTF_8))
+
+        var failed = false
+        try {
+            HostExportCrypto.importHostsUri("pidesk://import?v=1&data=$b64Url", "correct-horse-battery")
+        } catch (_: IllegalArgumentException) {
             failed = true
         }
         assertTrue(failed)

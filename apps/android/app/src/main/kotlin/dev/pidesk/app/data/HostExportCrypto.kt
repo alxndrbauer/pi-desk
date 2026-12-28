@@ -3,6 +3,8 @@ package dev.pidesk.app.data
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
 import dev.pidesk.app.model.HostProfile
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -19,30 +21,35 @@ object HostExportCrypto {
     fun exportHostsUri(hosts: List<HostProfile>, passphrase: String): String {
         require(passphrase.length >= 8) { "Passphrase must be at least 8 characters" }
         val exportable = hosts.filter { it.mode != ConnectionMode.DEMO }
-        val hostsJson = exportable.joinToString(",") { h ->
-            buildString {
-                append('{')
-                append("\"id\":\"").append(escapeJson(h.id)).append("\",")
-                append("\"name\":\"").append(escapeJson(h.name)).append("\",")
-                append("\"hostname\":\"").append(escapeJson(h.hostname)).append("\",")
-                append("\"port\":").append(h.port).append(',')
-                append("\"username\":\"").append(escapeJson(h.username)).append("\",")
-                val modeName = when (h.mode) {
-                    ConnectionMode.SSH -> "Ssh"
-                    ConnectionMode.AGENT -> "Agent"
-                    ConnectionMode.DEMO -> "Demo"
-                }
-                val authName = when (h.authKind) {
-                    AuthKind.SSH_KEY -> "\"SshKey\""
-                    AuthKind.PASSWORD -> "\"Password\""
-                }
-                append("\"mode\":\"").append(modeName).append("\",")
-                append("\"auth_method\":").append(authName).append(',')
-                append("\"save_sudo_password\":").append(h.saveSudoPassword)
-                append('}')
+        val hostsArray = JSONArray()
+        exportable.forEach { h ->
+            val modeName = when (h.mode) {
+                ConnectionMode.SSH -> "Ssh"
+                ConnectionMode.AGENT -> "Agent"
+                ConnectionMode.DEMO -> "Demo"
             }
+            val authName = when (h.authKind) {
+                AuthKind.SSH_KEY -> "SshKey"
+                AuthKind.PASSWORD -> "Password"
+            }
+            hostsArray.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("name", h.name)
+                    put("hostname", h.hostname)
+                    put("port", h.port)
+                    put("username", h.username)
+                    put("mode", modeName)
+                    put("auth_method", authName)
+                    put("save_sudo_password", h.saveSudoPassword)
+                }
+            )
         }
-        val plaintext = """{"version":$EXPORT_VERSION,"hosts":[$hostsJson]}""".toByteArray(Charsets.UTF_8)
+        val payloadObj = JSONObject().apply {
+            put("version", EXPORT_VERSION)
+            put("hosts", hostsArray)
+        }
+        val plaintext = payloadObj.toString().toByteArray(Charsets.UTF_8)
 
         val rng = SecureRandom()
         val salt = ByteArray(16).also { rng.nextBytes(it) }
@@ -54,15 +61,13 @@ object HostExportCrypto {
         val ct = cipher.doFinal(plaintext)
 
         val b64 = Base64.getEncoder()
-        val envelopeJson = buildString {
-            append('{')
-            append("\"v\":").append(EXPORT_VERSION).append(',')
-            append("\"iter\":").append(ITERATIONS).append(',')
-            append("\"salt\":\"").append(b64.encodeToString(salt)).append("\",")
-            append("\"nonce\":\"").append(b64.encodeToString(nonce)).append("\",")
-            append("\"ct\":\"").append(b64.encodeToString(ct)).append('"')
-            append('}')
-        }
+        val envelopeJson = JSONObject().apply {
+            put("v", EXPORT_VERSION)
+            put("iter", ITERATIONS)
+            put("salt", b64.encodeToString(salt))
+            put("nonce", b64.encodeToString(nonce))
+            put("ct", b64.encodeToString(ct))
+        }.toString()
         val b64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(envelopeJson.toByteArray(Charsets.UTF_8))
         return "pidesk://import?v=1&data=$b64Url"
     }
@@ -80,11 +85,12 @@ object HostExportCrypto {
         }
 
         val envelopeJson = String(Base64.getUrlDecoder().decode(b64Data), Charsets.UTF_8)
-        val v = extractIntField(envelopeJson, "v") ?: error("Missing version")
-        val iter = extractIntField(envelopeJson, "iter") ?: error("Missing iter")
-        val saltB64 = extractStringField(envelopeJson, "salt") ?: error("Missing salt")
-        val nonceB64 = extractStringField(envelopeJson, "nonce") ?: error("Missing nonce")
-        val ctB64 = extractStringField(envelopeJson, "ct") ?: error("Missing ct")
+        val envelope = JSONObject(envelopeJson)
+        val v = envelope.optInt("v", -1)
+        val iter = envelope.optInt("iter", -1)
+        val saltB64 = envelope.optString("salt", "").takeIf { it.isNotEmpty() } ?: error("Missing salt")
+        val nonceB64 = envelope.optString("nonce", "").takeIf { it.isNotEmpty() } ?: error("Missing nonce")
+        val ctB64 = envelope.optString("ct", "").takeIf { it.isNotEmpty() } ?: error("Missing ct")
 
         require(v == EXPORT_VERSION) { "Unsupported export version $v" }
         require(iter in 100_000..2_000_000) { "Invalid PBKDF2 iteration count" }
@@ -93,6 +99,7 @@ object HostExportCrypto {
         val salt = b64.decode(saltB64)
         val nonce = b64.decode(nonceB64)
         val ct = b64.decode(ctB64)
+        require(salt.size >= 16) { "Invalid salt length" }
         require(nonce.size == 12) { "Invalid nonce length" }
 
         val key = deriveKey(passphrase, salt, iter)
@@ -104,58 +111,22 @@ object HostExportCrypto {
     }
 
     private fun parseHostObjects(json: String): List<HostProfile> {
-        val hostsStart = json.indexOf("\"hosts\"")
-        if (hostsStart < 0) return emptyList()
-        val arrStart = json.indexOf('[', hostsStart)
-        val arrEnd = json.lastIndexOf(']')
-        if (arrStart < 0 || arrEnd <= arrStart) return emptyList()
-        val body = json.substring(arrStart + 1, arrEnd)
-
-        val objects = mutableListOf<String>()
-        var depth = 0
-        var inQuotes = false
-        var escaped = false
-        var objStart = -1
-        for (i in body.indices) {
-            val ch = body[i]
-            if (escaped) {
-                escaped = false
-                continue
-            }
-            if (ch == '\\' && inQuotes) {
-                escaped = true
-                continue
-            }
-            if (ch == '"') {
-                inQuotes = !inQuotes
-                continue
-            }
-            if (!inQuotes) {
-                if (ch == '{') {
-                    if (depth == 0) objStart = i
-                    depth++
-                } else if (ch == '}') {
-                    depth--
-                    if (depth == 0 && objStart >= 0) {
-                        objects += body.substring(objStart, i + 1)
-                        objStart = -1
-                    }
-                }
-            }
-        }
-
-        return objects.mapNotNull { obj ->
-            val hostname = extractStringField(obj, "hostname") ?: return@mapNotNull null
-            val name = extractStringField(obj, "name") ?: hostname
-            val port = extractIntField(obj, "port") ?: 22
-            val username = extractStringField(obj, "username") ?: "pi"
-            val mode = when (extractStringField(obj, "mode")) {
+        val root = JSONObject(json)
+        val arr = root.optJSONArray("hosts") ?: return emptyList()
+        val result = mutableListOf<HostProfile>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val hostname = obj.optString("hostname", "").takeIf { it.isNotEmpty() } ?: continue
+            val name = obj.optString("name", "").ifEmpty { hostname }
+            val port = obj.optInt("port", 22)
+            val username = obj.optString("username", "").ifEmpty { "pi" }
+            val mode = when (obj.optString("mode", "Ssh")) {
                 "Agent", "AGENT" -> ConnectionMode.AGENT
                 "Demo", "DEMO" -> ConnectionMode.DEMO
                 else -> ConnectionMode.SSH
             }
-            val authKind = if (obj.contains("\"Password\"")) AuthKind.PASSWORD else AuthKind.SSH_KEY
-            HostProfile(
+            val authKind = if (obj.opt("auth_method") == "Password") AuthKind.PASSWORD else AuthKind.SSH_KEY
+            result += HostProfile(
                 id = UUID.randomUUID().toString(),
                 name = name,
                 hostname = hostname,
@@ -166,31 +137,8 @@ object HostExportCrypto {
                 saveSudoPassword = false
             )
         }
+        return result
     }
-
-    private fun extractStringField(json: String, key: String): String? {
-        val regex = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
-        val raw = regex.find(json)?.groupValues?.get(1) ?: return null
-        return raw
-            .replace("\\\"", "\"")
-            .replace("\\n", "\n")
-            .replace("\\r", "\r")
-            .replace("\\t", "\t")
-            .replace("\\/", "/")
-            .replace("\\\\", "\\")
-    }
-
-    private fun extractIntField(json: String, key: String): Int? {
-        val regex = Regex(""""$key"\s*:\s*(\d+)""")
-        return regex.find(json)?.groupValues?.get(1)?.toIntOrNull()
-    }
-
-    private fun escapeJson(s: String): String =
-        s.replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
 
     private fun deriveKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

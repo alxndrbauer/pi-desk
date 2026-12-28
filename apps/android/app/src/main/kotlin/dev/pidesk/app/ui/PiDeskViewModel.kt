@@ -83,7 +83,6 @@ data class PiDeskUiState(
 
 class PiDeskViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("pidesk_prefs", Context.MODE_PRIVATE)
-    private val appCacheDir = application.cacheDir
     private val hostStore = HostStore(application)
     private val secretStore = SecretStore(application)
     private val _uiState = MutableStateFlow(
@@ -555,7 +554,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             val secret = secretStore.loadSecret("ssh:${host.id}")
             val privateKeyPem = secretStore.loadSecret("sshkey:${host.id}")
             val expectedFp = overrideExpectedFingerprint ?: secretStore.loadSecret("hostkey:${host.id}")
-            val res = FfiSessionFactory.connectSsh(host, secret, privateKeyPem, expectedFp, appCacheDir)
+            val res = FfiSessionFactory.connectSsh(host, secret, privateKeyPem, expectedFp)
             if (_uiState.value.selectedHostId != host.id) return@launch
             when (res) {
                 is SshConnectResult.Connected -> {

@@ -23,7 +23,6 @@ import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
 import dev.pidesk.app.model.ThrottlingStatus
-import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import kotlinx.coroutines.Dispatchers
@@ -54,10 +53,8 @@ object FfiSessionFactory {
         profile: HostProfile,
         secret: String?,
         privateKeyPem: String?,
-        expectedFingerprint: String?,
-        cacheDir: File
+        expectedFingerprint: String?
     ): SshConnectResult = withContext(Dispatchers.IO) {
-        var tempKeyFile: File? = null
         try {
             val resolvedHost = if (profile.hostname.endsWith(".local", ignoreCase = true)) {
                 runCatching {
@@ -67,29 +64,6 @@ object FfiSessionFactory {
                 }.getOrNull() ?: profile.hostname
             } else {
                 profile.hostname
-            }
-
-            val authMethod = when (profile.authKind) {
-                AuthKind.SSH_KEY -> {
-                    val pem = privateKeyPem?.trim()
-                    if (pem.isNullOrEmpty()) {
-                        return@withContext SshConnectResult.Failed(
-                            "No SSH private key saved for this host. Add a private key or use Password authentication."
-                        )
-                    }
-                    val keyFile = File.createTempFile("pidesk_key_", ".pem", cacheDir)
-                    keyFile.setReadable(false, false)
-                    keyFile.setWritable(false, false)
-                    keyFile.setReadable(true, true)
-                    keyFile.setWritable(true, true)
-                    keyFile.writeText(pem + "\n", Charsets.UTF_8)
-                    tempKeyFile = keyFile
-                    FfiAuthMethod.SshKey(
-                        keyPath = keyFile.absolutePath,
-                        hasPassphrase = !secret.isNullOrEmpty()
-                    )
-                }
-                AuthKind.PASSWORD -> FfiAuthMethod.Password
             }
 
             val ffiProfile = FfiHostProfile(
@@ -103,14 +77,42 @@ object FfiSessionFactory {
                     ConnectionMode.AGENT -> FfiConnectionMode.AGENT
                     ConnectionMode.DEMO -> FfiConnectionMode.DEMO
                 },
-                authMethod = authMethod,
+                authMethod = when (profile.authKind) {
+                    AuthKind.SSH_KEY -> FfiAuthMethod.SshKey(
+                        keyPath = null,
+                        hasPassphrase = !secret.isNullOrEmpty()
+                    )
+                    AuthKind.PASSWORD -> FfiAuthMethod.Password
+                },
                 saveSudoPassword = profile.saveSudoPassword
             )
-            val session = PiDeskSession.newSsh(
-                profile = ffiProfile,
-                secret = secret?.takeIf { it.isNotEmpty() },
-                expectedFingerprint = expectedFingerprint?.takeIf { it.isNotEmpty() }
-            )
+
+            val expectedFp = expectedFingerprint?.takeIf { it.isNotEmpty() }
+            val cleanSecret = secret?.takeIf { it.isNotEmpty() }
+
+            val session = when (profile.authKind) {
+                AuthKind.SSH_KEY -> {
+                    val pem = privateKeyPem?.trim()
+                    if (pem.isNullOrEmpty()) {
+                        return@withContext SshConnectResult.Failed(
+                            "No SSH private key saved for this host. Add a private key or use Password authentication."
+                        )
+                    }
+                    PiDeskSession.newSshWithPem(
+                        profile = ffiProfile,
+                        privateKeyPem = pem,
+                        passphrase = cleanSecret,
+                        expectedFingerprint = expectedFp
+                    )
+                }
+                AuthKind.PASSWORD -> {
+                    PiDeskSession.newSsh(
+                        profile = ffiProfile,
+                        secret = cleanSecret,
+                        expectedFingerprint = expectedFp
+                    )
+                }
+            }
             SshConnectResult.Connected(UniFfiHostSession(session))
         } catch (e: FfiException.HostKeyUnknown) {
             SshConnectResult.HostKeyUnknown(e.fingerprint, e.algorithm)
@@ -118,8 +120,6 @@ object FfiSessionFactory {
             SshConnectResult.HostKeyChanged(e.expectedFingerprint, e.actualFingerprint, e.algorithm)
         } catch (e: Throwable) {
             SshConnectResult.Failed(e.message ?: "SSH connection failed")
-        } finally {
-            tempKeyFile?.delete()
         }
     }
 }

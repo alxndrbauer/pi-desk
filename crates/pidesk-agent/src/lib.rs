@@ -9,16 +9,16 @@ use pidesk_core::HostBackend;
 use pidesk_domain::{
     AlertEvent, DockerContainer, GpioPin, ProcessInfo, SystemMetrics, SystemdService,
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::{Mutex, RwLock, Semaphore};
 
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
@@ -56,10 +56,15 @@ struct AgentState {
     prev_net: Option<Vec<NetCounters>>,
     prev_sample_ts: Option<u64>,
     demo_backend: Option<DemoPiBackend>,
+    appends_since_compact: usize,
 }
 
 const MAX_HISTORY_SAMPLES: usize = 2016; // 7 days @ 5-minute buckets or 5s ring window
 const MAX_ALERTS: usize = 200;
+const AUTH_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_FAILURE_LIMIT: u32 = 5;
+
+type AuthFailuresMap = Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>;
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -68,19 +73,47 @@ fn now_unix_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let len_diff = a.len() ^ b.len();
-    let max_len = a.len().max(b.len());
-    let mut diff = len_diff;
-    for i in 0..max_len {
-        let x = a.get(i).copied().unwrap_or(0);
-        let y = b.get(i).copied().unwrap_or(0);
-        diff |= usize::from(x ^ y);
+fn constant_time_eq(provided: &[u8], expected: &[u8]) -> bool {
+    let mut diff = provided.len() ^ expected.len();
+    for (i, &exp_byte) in expected.iter().enumerate() {
+        let prov_byte = provided.get(i).copied().unwrap_or(0);
+        diff |= usize::from(prov_byte ^ exp_byte);
     }
     diff == 0
 }
 
-fn load_persisted_history(path: &PathBuf) -> VecDeque<SystemMetrics> {
+fn ensure_private_dir(dir: &Path) {
+    let _ = fs::create_dir_all(dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+}
+
+fn open_private_append(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn open_private_truncate(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn load_persisted_history(path: &Path) -> VecDeque<SystemMetrics> {
     let mut out = VecDeque::new();
     if let Ok(raw) = fs::read_to_string(path) {
         for line in raw.lines() {
@@ -95,13 +128,35 @@ fn load_persisted_history(path: &PathBuf) -> VecDeque<SystemMetrics> {
     out
 }
 
-fn append_history_jsonl(path: &PathBuf, sample: &SystemMetrics) {
+fn append_history_jsonl(path: &Path, sample: &SystemMetrics) {
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        ensure_private_dir(parent);
     }
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = open_private_append(path) {
         if let Ok(line) = serde_json::to_string(sample) {
             let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+fn compact_history_jsonl(path: &Path, history: &VecDeque<SystemMetrics>) {
+    if let Some(parent) = path.parent() {
+        ensure_private_dir(parent);
+    }
+    let tmp_path = path.with_extension("jsonl.tmp");
+    if let Ok(mut f) = open_private_truncate(&tmp_path) {
+        for sample in history {
+            if let Ok(line) = serde_json::to_string(sample) {
+                if writeln!(f, "{line}").is_err() {
+                    let _ = fs::remove_file(&tmp_path);
+                    return;
+                }
+            }
+        }
+        if f.sync_all().is_ok() {
+            let _ = fs::rename(&tmp_path, path);
+        } else {
+            let _ = fs::remove_file(&tmp_path);
         }
     }
 }
@@ -267,6 +322,7 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
         prev_net: None,
         prev_sample_ts: None,
         demo_backend,
+        appends_since_compact: 0,
     }));
 
     // Initial synchronous sample so first request immediately has metrics
@@ -279,6 +335,11 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
 
     let listener = TcpListener::bind(&config.bind_addr).await?;
     let local_addr = listener.local_addr()?;
+    if !local_addr.ip().is_loopback() {
+        eprintln!(
+            "WARNING: pidesk-agent is listening on non-loopback address {local_addr} over plaintext HTTP. Use a TLS reverse proxy or WireGuard/Tailscale to protect Bearer tokens and telemetry."
+        );
+    }
 
     let collector_state = state.clone();
     let collector_history_path = history_path.clone();
@@ -295,15 +356,24 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
                     guard.history.pop_front();
                 }
                 guard.history.push_back(sample.clone());
-                append_history_jsonl(&collector_history_path, &sample);
+                guard.appends_since_compact += 1;
+                if guard.appends_since_compact >= 100
+                    && guard.history.len() >= MAX_HISTORY_SAMPLES
+                {
+                    guard.appends_since_compact = 0;
+                    compact_history_jsonl(&collector_history_path, &guard.history);
+                } else {
+                    append_history_jsonl(&collector_history_path, &sample);
+                }
             }
         }
     });
 
     let conn_limit = Arc::new(Semaphore::new(64));
+    let auth_failures: AuthFailuresMap = Arc::new(Mutex::new(HashMap::new()));
     tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else {
+            let Ok((stream, peer_addr)) = listener.accept().await else {
                 break;
             };
             let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
@@ -311,9 +381,10 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
                 continue;
             };
             let st = state.clone();
+            let failures = auth_failures.clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                let _ = handle_connection(stream, st).await;
+                let _ = handle_connection(stream, peer_addr.ip(), st, failures).await;
             });
         }
     });
@@ -321,7 +392,12 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
     Ok(local_addr)
 }
 
-async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<AgentState>>) -> std::io::Result<()> {
+async fn handle_connection(
+    mut stream: TcpStream,
+    peer_ip: IpAddr,
+    state: Arc<RwLock<AgentState>>,
+    auth_failures: AuthFailuresMap,
+) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0_u8; 2048];
     let read_res = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -367,6 +443,28 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<AgentState>>
         return write_http_response(&mut stream, 200, "OK", r#"{"status":"ok","agent":"pidesk-agent"}"#).await;
     }
 
+    {
+        let mut failures = auth_failures.lock().await;
+        let now = Instant::now();
+        if failures.len() > 1024 {
+            failures.retain(|_, (_, ts)| now.duration_since(*ts) < AUTH_FAILURE_WINDOW);
+        }
+        if let Some(&(count, first_ts)) = failures.get(&peer_ip) {
+            if now.duration_since(first_ts) < AUTH_FAILURE_WINDOW && count >= AUTH_FAILURE_LIMIT {
+                return write_http_response(
+                    &mut stream,
+                    429,
+                    "Too Many Requests",
+                    r#"{"error":"Too many failed auth attempts"}"#,
+                )
+                .await;
+            }
+            if now.duration_since(first_ts) >= AUTH_FAILURE_WINDOW {
+                failures.remove(&peer_ip);
+            }
+        }
+    }
+
     let expected_token = {
         let guard = state.read().await;
         guard.config.bearer_token.clone()
@@ -384,8 +482,23 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<RwLock<AgentState>>
         .unwrap_or("");
 
     if expected_token.is_empty() || !constant_time_eq(provided_token.as_bytes(), expected_token.as_bytes()) {
+        let count = {
+            let mut failures = auth_failures.lock().await;
+            let now = Instant::now();
+            let entry = failures.entry(peer_ip).or_insert((0, now));
+            if now.duration_since(entry.1) >= AUTH_FAILURE_WINDOW {
+                *entry = (1, now);
+            } else {
+                entry.0 = entry.0.saturating_add(1);
+            }
+            entry.0
+        };
+        let backoff_ms = 50_u64.saturating_mul(1_u64 << count.min(4));
+        tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
         return write_http_response(&mut stream, 401, "Unauthorized", r#"{"error":"Unauthorized"}"#).await;
     }
+
+    auth_failures.lock().await.remove(&peer_ip);
 
     let body = match path {
         "/api/v1/metrics" => {
@@ -525,6 +638,47 @@ mod tests {
         let alerts = client.fetch_alerts().await.unwrap();
         assert!(!alerts.is_empty());
         assert_eq!(alerts[0].metric, "cpu");
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn constant_time_eq_handles_equal_and_mismatched_lengths() {
+        assert!(constant_time_eq(b"secret", b"secret"));
+        assert!(!constant_time_eq(b"secret", b"secrex"));
+        assert!(!constant_time_eq(b"short", b"longer-secret"));
+        assert!(!constant_time_eq(b"longer-secret", b"short"));
+    }
+
+    #[tokio::test]
+    async fn agent_rate_limits_repeated_failed_auth() {
+        let tmp_dir = std::env::temp_dir().join(format!("pidesk-agent-rl-{}", now_unix_ms()));
+        let cfg = AgentConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            bearer_token: "valid-token".into(),
+            data_dir: tmp_dir.clone(),
+            poll_interval_secs: 60,
+            cpu_alert_threshold: 95.0,
+            temp_alert_threshold: 95.0,
+            ram_alert_threshold: 95.0,
+            demo_mode: true,
+        };
+        let addr = start_agent(cfg).await.unwrap();
+
+        for i in 0..6 {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream
+                .write_all(b"GET /api/v1/metrics HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer wrong\r\n\r\n")
+                .await
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            if i < 5 {
+                assert!(resp.starts_with("HTTP/1.1 401"), "attempt {i}: {resp}");
+            } else {
+                assert!(resp.starts_with("HTTP/1.1 429"), "attempt {i}: {resp}");
+            }
+        }
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }

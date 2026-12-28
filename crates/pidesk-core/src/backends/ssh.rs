@@ -82,7 +82,11 @@ impl client::Handler for ClientHandler {
         }
 
         if let Some(expected) = &self.expected_fingerprint {
-            return Ok(expected == &fp || expected == &b64);
+            let expected_trimmed = expected.trim();
+            if expected_trimmed.is_empty() {
+                return Ok(false);
+            }
+            return Ok(expected_trimmed == fp || (!b64.is_empty() && expected_trimmed == b64));
         }
 
         if let PublicKeyOrCertificate::PublicKey { key, .. } = server_public_key {
@@ -114,6 +118,7 @@ struct PrevSnapshot {
 pub struct SshBackend {
     profile: HostProfile,
     secret: Option<String>,
+    private_key_pem: Option<String>,
     expected_fingerprint: Option<String>,
     session: Mutex<Option<client::Handle<ClientHandler>>>,
     prev_snapshot: Mutex<Option<PrevSnapshot>>,
@@ -128,6 +133,23 @@ impl SshBackend {
         Self {
             profile,
             secret,
+            private_key_pem: None,
+            expected_fingerprint,
+            session: Mutex::new(None),
+            prev_snapshot: Mutex::new(None),
+        }
+    }
+
+    pub fn new_with_pem(
+        profile: HostProfile,
+        private_key_pem: String,
+        passphrase: Option<String>,
+        expected_fingerprint: Option<String>,
+    ) -> Self {
+        Self {
+            profile,
+            secret: passphrase,
+            private_key_pem: Some(private_key_pem),
             expected_fingerprint,
             session: Mutex::new(None),
             prev_snapshot: Mutex::new(None),
@@ -505,49 +527,68 @@ impl HostBackend for SshBackend {
                     .success()
             }
             AuthMethod::SshKey { key_path, .. } => {
-                let raw_path = key_path.as_deref().ok_or_else(|| {
-                    PiDeskError::AuthenticationFailed("SSH key path missing".into())
-                })?;
-                let path = expand_tilde(raw_path);
-                let mut direct_err: Option<String> = None;
-                let mut authed = false;
+                if let Some(pem) = self.private_key_pem.as_deref() {
+                    let key = russh::keys::decode_secret_key(pem, self.secret.as_deref())
+                        .map_err(|e| PiDeskError::AuthenticationFailed(e.to_string()))?;
+                    let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
+                    let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                    match handle
+                        .authenticate_publickey(&self.profile.username, key_with_alg)
+                        .await
+                    {
+                        Ok(res) if res.success() => true,
+                        Ok(_) => {
+                            return Err(PiDeskError::AuthenticationFailed(
+                                "SSH server rejected key".into(),
+                            ));
+                        }
+                        Err(e) => return Err(PiDeskError::AuthenticationFailed(e.to_string())),
+                    }
+                } else {
+                    let raw_path = key_path.as_deref().ok_or_else(|| {
+                        PiDeskError::AuthenticationFailed("SSH key path missing".into())
+                    })?;
+                    let path = expand_tilde(raw_path);
+                    let mut direct_err: Option<String> = None;
+                    let mut authed = false;
 
-                match russh::keys::load_secret_key(&path, self.secret.as_deref()) {
-                    Ok(key) => {
-                        let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
-                        let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
-                        match handle
-                            .authenticate_publickey(&self.profile.username, key_with_alg)
-                            .await
-                        {
-                            Ok(res) if res.success() => authed = true,
-                            Ok(_) => direct_err = Some("SSH server rejected key".into()),
-                            Err(e) => direct_err = Some(e.to_string()),
+                    match russh::keys::load_secret_key(&path, self.secret.as_deref()) {
+                        Ok(key) => {
+                            let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
+                            let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+                            match handle
+                                .authenticate_publickey(&self.profile.username, key_with_alg)
+                                .await
+                            {
+                                Ok(res) if res.success() => authed = true,
+                                Ok(_) => direct_err = Some("SSH server rejected key".into()),
+                                Err(e) => direct_err = Some(e.to_string()),
+                            }
+                        }
+                        Err(e) => {
+                            direct_err = Some(e.to_string());
                         }
                     }
-                    Err(e) => {
-                        direct_err = Some(e.to_string());
+
+                    if !authed {
+                        authed = try_ssh_agent_auth(
+                            &mut handle,
+                            &self.profile.username,
+                            Some(&path),
+                            rsa_hash,
+                        )
+                        .await;
                     }
-                }
 
-                if !authed {
-                    authed = try_ssh_agent_auth(
-                        &mut handle,
-                        &self.profile.username,
-                        Some(&path),
-                        rsa_hash,
-                    )
-                    .await;
+                    if !authed {
+                        let msg = match direct_err {
+                            Some(err) => format!("{err} (ssh-agent also tried)"),
+                            None => "SSH key authentication failed".into(),
+                        };
+                        return Err(PiDeskError::AuthenticationFailed(msg));
+                    }
+                    true
                 }
-
-                if !authed {
-                    let msg = match direct_err {
-                        Some(err) => format!("{err} (ssh-agent also tried)"),
-                        None => "SSH key authentication failed".into(),
-                    };
-                    return Err(PiDeskError::AuthenticationFailed(msg));
-                }
-                true
             }
             AuthMethod::SshAgent => {
                 let mut authed =

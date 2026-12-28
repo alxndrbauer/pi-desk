@@ -1,9 +1,11 @@
 import Foundation
+import os
 import Security
 
 /// Wrapper around macOS Keychain for SSH passwords, key passphrases, sudo passwords,
 /// and TOFU SSH host-key fingerprints.
 enum KeychainStore {
+    private static let logger = Logger(subsystem: "dev.pidesk.app", category: "KeychainStore")
     private static var service: String { AppEnvironment.keychainService }
 
     static func saveSecret(_ secret: String, for account: String) {
@@ -17,7 +19,11 @@ enum KeychainStore {
 
         var attrs = query
         attrs[kSecValueData as String] = data
-        SecItemAdd(attrs as CFDictionary, nil)
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(attrs as CFDictionary, nil)
+        if status != errSecSuccess {
+            logger.error("Failed to save Keychain item (OSStatus \(status))")
+        }
     }
 
     static func loadSecret(for account: String) -> String? {
