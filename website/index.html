@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (e) {}
+  </script>
+  <title>Pi-Desk — Native Raspberry Pi &amp; Linux Server Suite</title>
+  <meta name="description" content="Open-source, local-first Raspberry Pi &amp; Linux server management suite for macOS and Android powered by Rust.">
+  <meta property="og:title" content="Pi-Desk — Native Raspberry Pi &amp; Linux Server Suite">
+  <meta property="og:description" content="Live telemetry, Docker logs, systemd services, SSH PTY terminal, SFTP files, 40-pin GPIO, and encrypted QR host transfer.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="skip">Zum Inhalt springen</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Pi-Desk Home">
+        <img src="./favicon.svg" alt="" width="28" height="28">
+        <span>Pi-Desk</span>
+        <span class="badge-pill">MIT</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#security" data-i18n="nav.security">Sicherheit</a>
+        <a href="#quickstart" data-i18n="nav.start">Start</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="de" aria-pressed="true">DE</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Theme wechseln">
+          <span class="theme-option theme-to-dark" data-i18n="theme.to_dark">Dark</span>
+          <span class="theme-option theme-to-light" data-i18n="theme.to_light">Light</span>
+        </button>
+
+        <a class="btn btn-sm btn-outline" href="https://github.com/OWNER/pi-desk" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow" data-i18n="hero.eyebrow">Open Source · Local-First · Agentless SSH</div>
+          <h1 data-i18n="hero.title">Dein Raspberry Pi &amp; Linux Server. Nativ gesteuert.</h1>
+          <p class="hero-lead" data-i18n="hero.lead">
+            Pi-Desk vereint einen schnellen Rust-Core mit nativen Apps für macOS (SwiftUI) und Android (Jetpack Compose) — Live-Metriken, Docker &amp; Logs, systemd, SSH-Terminal, Dateibrowser und 40-Pin GPIO ohne Cloud-Zwang.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#quickstart" data-i18n="hero.cta_primary">Jetzt starten</a>
+            <a class="btn btn-secondary" href="#security" data-i18n="hero.cta_secondary">Sicherheitsmodell</a>
+          </div>
+          <ul class="platform-pills" aria-label="Platforms">
+            <li>macOS SwiftUI</li>
+            <li>Android Compose</li>
+            <li>Rust Core + UniFFI</li>
+            <li>Optional Pi-Agent</li>
+          </ul>
+        </div>
+
+        <div class="preview-shell" aria-label="Pi-Desk Live UI Preview">
+          <div class="preview-topbar">
+            <div class="window-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="preview-host">
+              <span class="status-dot"></span>
+              <strong>raspberrypi.local</strong>
+              <span class="arch-tag">aarch64</span>
+            </div>
+            <div class="preview-tablist" role="tablist" aria-label="Preview Views">
+              <button type="button" role="tab" aria-selected="true" aria-controls="panel-overview" id="tab-overview" data-i18n="preview.tab.overview">Übersicht</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="panel-docker" id="tab-docker" data-i18n="preview.tab.docker">Docker &amp; Logs</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="panel-terminal" id="tab-terminal" data-i18n="preview.tab.terminal">Terminal</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="panel-gpio" id="tab-gpio">GPIO</button>
+            </div>
+          </div>
+
+          <div class="preview-body">
+            <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="preview-panel">
+              <div class="kpi-grid">
+                <div class="kpi-card">
+                  <span class="kpi-label" data-i18n="preview.cpu">CPU-Auslastung</span>
+                  <strong class="kpi-value">18.4%</strong>
+                  <span class="kpi-sub">4 Cores · Load 0.42</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label" data-i18n="preview.temp">SoC-Temperatur</span>
+                  <strong class="kpi-value ok">51.2 °C</strong>
+                  <span class="kpi-sub" data-i18n="preview.throttling">Kein Throttling</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">RAM</span>
+                  <strong class="kpi-value">2.8 / 8.0 GB</strong>
+                  <span class="kpi-sub">35% · Swap 64 MB</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label" data-i18n="preview.net">Netzwerk (eth0)</span>
+                  <strong class="kpi-value">↓ 1.4 MB/s</strong>
+                  <span class="kpi-sub">↑ 320 KB/s</span>
+                </div>
+              </div>
+              <div class="mini-list">
+                <div class="mini-row"><span><i class="dot green"></i> homeassistant</span><span>11.2% CPU · 612 MB</span></div>
+                <div class="mini-row"><span><i class="dot green"></i> pihole</span><span>0.8% CPU · 52 MB</span></div>
+                <div class="mini-row"><span><i class="dot green"></i> caddy</span><span>0.4% CPU · 34 MB</span></div>
+              </div>
+            </div>
+
+            <div id="panel-docker" role="tabpanel" aria-labelledby="tab-docker" class="preview-panel" hidden>
+              <div class="terminal-box">
+                <div class="terminal-head">
+                  <span><i class="dot green"></i> homeassistant · Live Logs</span>
+                  <span>stdout / stderr</span>
+                </div>
+                <pre><code><span class="ts">12-28 14:41:02</span> [info]  Home Assistant initialized in 4.2s
+<span class="ts">12-28 14:41:05</span> [info]  MQTT broker connected (172.19.0.4:1883)
+<span class="ts">12-28 14:41:09</span> <span class="warn">[warn]  Retrying weather.home upstream (1/3)</span>
+<span class="ts">12-28 14:41:11</span> [info]  Sync completed (CPU 11.2% · RAM 612 MB)</code></pre>
+              </div>
+            </div>
+
+            <div id="panel-terminal" role="tabpanel" aria-labelledby="tab-terminal" class="preview-panel" hidden>
+              <div class="terminal-box">
+                <div class="terminal-head">
+                  <span><i class="dot green"></i> SSH PTY · xterm-256color</span>
+                  <span>pi@raspberrypi.local</span>
+                </div>
+                <pre><code><span class="prompt">pi@raspberrypi:~$</span> uname -a
+Linux raspberrypi 6.6.51+rpt-rpi-2712 #1 SMP PREEMPT aarch64 GNU/Linux
+<span class="prompt">pi@raspberrypi:~$</span> vcgencmd measure_temp
+temp=51.2'C
+<span class="prompt">pi@raspberrypi:~$</span> <span class="cursor">▋</span></code></pre>
+              </div>
+            </div>
+
+            <div id="panel-gpio" role="tabpanel" aria-labelledby="tab-gpio" class="preview-panel" hidden>
+              <div class="gpio-preview">
+                <div class="gpio-row"><span>1 · 3.3V</span><span class="pin pwr3"></span><span class="pin pwr5"></span><span>2 · 5V</span></div>
+                <div class="gpio-row"><span>3 · GPIO2 (ALT)</span><span class="pin alt"></span><span class="pin pwr5"></span><span>4 · 5V</span></div>
+                <div class="gpio-row"><span>11 · GPIO17 (OUT HIGH)</span><span class="pin high"></span><span class="pin in"></span><span>12 · GPIO18 (IN)</span></div>
+                <div class="gpio-row"><span>13 · GPIO27 (OUT LOW)</span><span class="pin in"></span><span class="pin gnd"></span><span>14 · GND</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="features.title">Alles für Pi &amp; Homelab in einer App</h2>
+          <p data-i18n="features.sub">Direkt über SSH — oder optional mit dem leichtgewichtigen Rust Pi-Agent für 7-Tage-Historie und Alerts.</p>
+        </div>
+        <div class="cards-grid">
+          <article class="card reveal">
+            <h3 data-i18n="f1.t">Live-Telemetrie &amp; Throttling</h3>
+            <p data-i18n="f1.d">CPU gesamt &amp; pro Kern, Load, RAM/Swap, Disk, Netzwerk (auto-skaliert) sowie SoC-Temperatur inkl. Pi-Throttling-Flags.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f2.t">Prozess-Manager</h3>
+            <p data-i18n="f2.d">Prozesse nach CPU, RAM oder PID filtern, sortieren und bei Bedarf mit SIGTERM oder SIGKILL sicher beenden.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f3.t">Docker &amp; Live-Logs</h3>
+            <p data-i18n="f3.d">Container-Sparklines, Health/OOM/Restart-Badges, Inspect-Details (maskierte Secrets) und Live-Streaming via docker logs -f.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f4.t">systemd &amp; journalctl</h3>
+            <p data-i18n="f4.d">Dienste filtern (Aktiv/Fehler/Inaktiv), starten, stoppen, neu laden (mit On-Demand-Sudo) und Logs direkt einsehen.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f5.t">Integriertes SSH-Terminal</h3>
+            <p data-i18n="f5.d">Echte interaktive xterm-256color PTY-Shell über russh — inklusive Quick-Chips für typische Raspberry-Pi-Befehle.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f6.t">Remote-Dateibrowser</h3>
+            <p data-i18n="f6.d">Ordner durchsuchen, Config-Dateien direkt im Editor bearbeiten und speichern, Dateien hoch- oder herunterladen.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f7.t">40-Pin GPIO Inspektor</h3>
+            <p data-i18n="f7.d">Visuelles 2×20 Pinout über pinctrl / raspi-gpio mit direkter HIGH/LOW/IN/OUT-Steuerung für unterstützte BCM-Pins.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="f8.t">QR-Export &amp; Pi-Agent</h3>
+            <p data-i18n="f8.d">Host-Profile mit AES-256-GCM zwischen macOS &amp; Android teilen oder optionalen Rust-Daemon für 7-Tage-Historie nutzen.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="sec.title">Security &amp; Privacy by Design</h2>
+          <p data-i18n="sec.sub">Keine Cloud, kein Tracking, keine Klartext-Passwörter.</p>
+        </div>
+        <div class="cards-grid cols-3">
+          <article class="card reveal">
+            <h3 data-i18n="s1.t">SSH Trust &amp; Key-Scoping</h3>
+            <p data-i18n="s1.d">Prüft ~/.ssh/known_hosts + TOFU-Fingerprints, nutzt IdentitiesOnly-scoped ssh-agent und fragt vor ~/.ssh/config-Import explizit nach.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="s2.t">Keychain &amp; Keystore</h3>
+            <p data-i18n="s2.d">Passwörter, Key-Passphrasen, Sudo-Secrets und Agent-Tokens liegen ausschließlich im macOS Keychain bzw. Android Keystore.</p>
+          </article>
+          <article class="card reveal">
+            <h3 data-i18n="s3.t">Verschlüsselter Transfer</h3>
+            <p data-i18n="s3.d">Host-Exporte nutzen PBKDF2-HMAC-SHA256 (210.000 Iterationen) + AES-256-GCM und übertragen niemals Passwörter oder Private Keys.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="start.title">Schnellstart &amp; Build</h2>
+          <p data-i18n="start.sub">Direkt aus dem Monorepo bauen oder den Demo-Pi-5-Simulator ohne Hardware testen.</p>
+        </div>
+
+        <div class="quickstart-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <span>macOS App (.app Bundle)</span>
+              <button type="button" class="copy-btn" data-copy="./scripts/build-macos-app.sh &amp;&amp; open dist/Pi-Desk.app" data-i18n="btn.copy">Kopieren</button>
+            </div>
+            <pre><code>./scripts/build-macos-app.sh &amp;&amp; open dist/Pi-Desk.app</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span>Android App (Debug APK)</span>
+              <button type="button" class="copy-btn" data-copy="cd apps/android &amp;&amp; ./gradlew testDebugUnitTest assembleDebug" data-i18n="btn.copy">Kopieren</button>
+            </div>
+            <pre><code>cd apps/android &amp;&amp; ./gradlew testDebugUnitTest assembleDebug</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span data-i18n="start.agent">Optionaler Pi-Agent (Demo / Raspberry Pi)</span>
+              <button type="button" class="copy-btn" data-copy="PIDESK_AGENT_TOKEN=&quot;your-secret-token&quot; cargo run -p pidesk-agent -- --demo" data-i18n="btn.copy">Kopieren</button>
+            </div>
+            <pre><code>PIDESK_AGENT_TOKEN="your-secret-token" cargo run -p pidesk-agent -- --demo</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section section-alt">
+      <div class="container faq-wrap">
+        <section class="accordion" aria-labelledby="faq-heading">
+          <h2 id="faq-heading" data-i18n="faq.title">Häufige Fragen</h2>
+
+          <details>
+            <summary data-i18n="faq.q1">Muss ich auf dem Raspberry Pi extra Software installieren?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a1">Nein. Im Standard-Modus arbeitet Pi-Desk komplett agentless über SSH. Nur wenn du eine persistente 7-Tage-Metrik-Historie und Schwellwert-Alerts möchtest, kannst du optional pidesk-agent installieren.</p>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="faq.q2">Funktioniert Pi-Desk auch mit meiner bestehenden ~/.ssh/config?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a2">Ja. Auf macOS fragt Pi-Desk beim ersten Start um Erlaubnis, übernimmt deine SSH-Config-Hosts (inkl. Host-*-Defaults), nutzt deinen ssh-agent (IdentitiesOnly) und gleicht ~/.ssh/known_hosts automatisch ab.</p>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="faq.q3">Welche Raspberry-Pi-Modelle und Linux-Systeme werden unterstützt?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a3">Alle Raspberry Pi Modelle mit Raspberry Pi OS / Debian / Ubuntu (inkl. Pi 4 &amp; Pi 5 mit pinctrl und vcgencmd) sowie Standard-Linux-Server über /proc, systemd und Docker.</p>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="faq.q4">Wie sicher ist der QR-Host-Export zwischen macOS und Android?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a4">Die Host-Metadaten werden lokal mit deiner Passphrase über PBKDF2-HMAC-SHA256 (210.000 Iterationen) und AES-256-GCM verschlüsselt. Passwörter und Private Keys werden dabei niemals exportiert.</p>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="faq.q5">Unter welcher Lizenz steht Pi-Desk?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a5">Pi-Desk ist Open Source unter der MIT-Lizenz und kann kostenlos genutzt, angepasst und selbst gehostet werden.</p>
+            </div>
+          </details>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Pi-Desk · Open Source (MIT License)</p>
+      <div class="footer-links">
+        <a href="https://github.com/OWNER/pi-desk/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>
+        <a href="https://github.com/OWNER/pi-desk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>
+        <a href="https://github.com/OWNER/pi-desk/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">CONTRIBUTING.md</a>
+        <a href="https://github.com/OWNER/pi-desk/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

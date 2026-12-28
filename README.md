@@ -33,6 +33,7 @@ pi-desk/
 │   └── ios/             # Planned (v3+)
 ├── deploy/              # Sample hardened systemd unit for pidesk-agent
 ├── scripts/             # Build scripts for macOS/Android FFI & .app bundle
+├── website/             # Bilingual GitHub Pages product landing page
 └── docs/                # Architecture documentation
 ```
 
