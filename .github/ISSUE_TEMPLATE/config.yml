@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Ideas
+    url: https://github.com/alxndrbauer/pi-desk/discussions
+    about: Ask questions, share homelab setups, or discuss ideas in GitHub Discussions.
+  - name: Security Vulnerabilities
+    url: https://github.com/alxndrbauer/pi-desk/security/advisories/new
+    about: Please report security issues privately instead of opening a public issue.

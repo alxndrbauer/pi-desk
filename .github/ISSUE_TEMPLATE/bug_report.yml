@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a reproducible bug in Pi-Desk
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please make sure to redact private IP addresses, hostnames, SSH keys, and tokens before posting.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Platform / Component
+      options:
+        - macOS App
+        - Android App
+        - Rust Core / SSH
+        - Pi-Agent
+        - Website / Docs
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pi-Desk Version / Commit
+      placeholder: "e.g. v0.1.0 or commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Host OS & Raspberry Pi Model
+      placeholder: "e.g. macOS 15 / Android 15 + Raspberry Pi 5 (Debian 13)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Pi-Desk and connect to ...
+        2. Navigate to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. Actual Behavior
+      placeholder: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots (redact secrets & private IPs)
+      render: shell
+    validations:
+      required: false
