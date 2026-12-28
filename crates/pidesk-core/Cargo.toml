@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 aes-gcm = "0.10"
 async-trait.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", features = ["hmac"] }
 pidesk-domain = { path = "../pidesk-domain" }
