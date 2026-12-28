@@ -73,4 +73,7 @@
     <string name="update_open">Öffnen</string>
     <string name="update_dismiss">Später</string>
     <string name="update_disable">Aus</string>
+    <string name="tofu_unknown_title">SSH Host-Key bestätigen</string>
+    <string name="tofu_changed_title">Warnung: SSH Host-Key geändert!</string>
+    <string name="tofu_trust">Vertrauen &amp; Verbinden</string>
 </resources>

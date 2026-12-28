@@ -7,11 +7,14 @@ import androidx.lifecycle.viewModelScope
 import dev.pidesk.app.BuildConfig
 import dev.pidesk.app.data.AvailableUpdate
 import dev.pidesk.app.data.DemoHostSession
+import dev.pidesk.app.data.FfiSessionFactory
 import dev.pidesk.app.data.HostExportCrypto
+import dev.pidesk.app.data.HostKeyPrompt
 import dev.pidesk.app.data.HostSession
 import dev.pidesk.app.data.HostStore
 import dev.pidesk.app.data.MdnsDiscoveryManager
 import dev.pidesk.app.data.SecretStore
+import dev.pidesk.app.data.SshConnectResult
 import dev.pidesk.app.data.UpdateChecker
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
@@ -71,6 +74,7 @@ data class PiDeskUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val availableUpdate: AvailableUpdate? = null,
     val updateCheckEnabled: Boolean = true,
+    val pendingHostKeyPrompt: HostKeyPrompt? = null,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
@@ -444,6 +448,17 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun approvePendingHostKey() {
+        val prompt = _uiState.value.pendingHostKeyPrompt ?: return
+        secretStore.saveSecret("hostkey:${prompt.hostId}", prompt.fingerprint)
+        _uiState.update { it.copy(pendingHostKeyPrompt = null) }
+        connectSelectedHost()
+    }
+
+    fun dismissPendingHostKey() {
+        _uiState.update { it.copy(pendingHostKeyPrompt = null) }
+    }
+
     private fun connectSelectedHost() {
         pollJob?.cancel()
         logStreamJob?.cancel()
@@ -469,12 +484,13 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     selectedFileText = null,
                     gpioPins = emptyList(),
                     terminalLines = emptyList(),
+                    pendingHostKeyPrompt = null,
                     errorMessage = null
                 )
             }
             return
         }
-        session = DemoHostSession(host.hostname)
+
         _uiState.update {
             it.copy(
                 services = emptyList(),
@@ -485,22 +501,80 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 selectedFileEntry = null,
                 selectedFileText = null,
                 gpioPins = emptyList(),
-                terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
+                terminalLines = emptyList(),
+                pendingHostKeyPrompt = null,
+                errorMessage = null
             )
         }
-        refreshServices()
-        if (host.mode == ConnectionMode.SSH) {
+
+        if (host.mode == ConnectionMode.DEMO) {
+            val active = DemoHostSession(host.hostname)
+            session = active
             _uiState.update {
-                it.copy(
-                    errorMessage = "SSH native libs not bundled yet — running Demo simulator for ${host.hostname}. Run scripts/build-android-ffi.sh for live SSH."
-                )
+                it.copy(terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)"))
             }
-        } else {
-            _uiState.update { it.copy(errorMessage = null) }
+            startSessionPolling(active)
+            return
         }
 
+        viewModelScope.launch {
+            val secret = secretStore.loadSecret("ssh:${host.id}")
+            val expectedFp = secretStore.loadSecret("hostkey:${host.id}")
+            when (val res = FfiSessionFactory.connectSsh(host, secret, expectedFp)) {
+                is SshConnectResult.Connected -> {
+                    session = res.session
+                    _uiState.update {
+                        it.copy(terminalLines = listOf("Connected to ${host.hostname}"))
+                    }
+                    startSessionPolling(res.session)
+                }
+                is SshConnectResult.HostKeyUnknown -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingHostKeyPrompt = HostKeyPrompt(
+                                hostId = host.id,
+                                hostname = host.hostname,
+                                fingerprint = res.fingerprint,
+                                algorithm = res.algorithm,
+                                expectedFingerprint = null
+                            )
+                        )
+                    }
+                }
+                is SshConnectResult.HostKeyChanged -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingHostKeyPrompt = HostKeyPrompt(
+                                hostId = host.id,
+                                hostname = host.hostname,
+                                fingerprint = res.actualFingerprint,
+                                algorithm = res.algorithm,
+                                expectedFingerprint = res.expectedFingerprint
+                            )
+                        )
+                    }
+                }
+                is SshConnectResult.Failed -> {
+                    _uiState.update { it.copy(errorMessage = res.message) }
+                }
+                SshConnectResult.NativeLibsMissing -> {
+                    val fallback = DemoHostSession(host.hostname)
+                    session = fallback
+                    _uiState.update {
+                        it.copy(
+                            terminalLines = listOf("Connected to ${host.hostname} (Demo fallback)"),
+                            errorMessage = "SSH native libs not bundled in this build — running Demo simulator for ${host.hostname}."
+                        )
+                    }
+                    startSessionPolling(fallback)
+                }
+            }
+        }
+    }
+
+    private fun startSessionPolling(active: HostSession) {
+        refreshServices()
         pollJob = viewModelScope.launch {
-            val active = session ?: return@launch
             while (isActive) {
                 runCatching { active.pollMetrics() }.onSuccess { sample ->
                     _uiState.update { state ->

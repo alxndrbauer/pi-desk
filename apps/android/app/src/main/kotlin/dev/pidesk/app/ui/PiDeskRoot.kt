@@ -372,6 +372,37 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         }
     }
 
+    state.pendingHostKeyPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = vm::dismissPendingHostKey,
+            title = {
+                Text(
+                    stringResource(
+                        if (prompt.isChanged) R.string.tofu_changed_title else R.string.tofu_unknown_title
+                    )
+                )
+            },
+            text = {
+                val msg = if (prompt.expectedFingerprint != null) {
+                    "${prompt.hostname} (${prompt.algorithm})\nExpected: ${prompt.expectedFingerprint}\nActual: ${prompt.fingerprint}"
+                } else {
+                    "${prompt.hostname} (${prompt.algorithm})\nFingerprint: ${prompt.fingerprint}"
+                }
+                Text(msg)
+            },
+            confirmButton = {
+                TextButton(onClick = vm::approvePendingHostKey) {
+                    Text(stringResource(R.string.tofu_trust))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissPendingHostKey) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     if (confirmReboot) {
         val hostLabel = state.selectedHost?.hostname ?: "Host"
         AlertDialog(

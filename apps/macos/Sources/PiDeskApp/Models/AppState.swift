@@ -612,7 +612,7 @@ final class AppState {
     private func stopLogStream() {
         logStreamTask?.cancel()
         logStreamTask = nil
-        activeLogStream?.close()
+        activeLogStream?.stop()
         activeLogStream = nil
     }
 
@@ -759,7 +759,7 @@ final class AppState {
     func closeTerminal() {
         terminalReadTask?.cancel()
         terminalReadTask = nil
-        activeTerminal?.close()
+        activeTerminal?.stop()
         activeTerminal = nil
         isTerminalConnected = false
     }

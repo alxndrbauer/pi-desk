@@ -656,7 +656,7 @@ impl FfiLogStream {
         self.rx.lock().map(|g| g.is_none()).unwrap_or(true)
     }
 
-    pub fn close(&self) {
+    pub fn stop(&self) {
         if let Ok(mut guard) = self.rx.lock() {
             *guard = None;
         }
@@ -1137,7 +1137,7 @@ impl FfiTerminalSession {
         self.output_rx.lock().map(|g| g.is_none()).unwrap_or(true)
     }
 
-    pub fn close(&self) {
+    pub fn stop(&self) {
         if let Ok(mut tx_guard) = self.input_tx.lock() {
             if let Some(tx) = tx_guard.take() {
                 let _ = self.rt.block_on(tx.send(TerminalInput::Close));

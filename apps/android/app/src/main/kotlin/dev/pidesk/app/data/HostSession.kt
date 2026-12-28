@@ -27,12 +27,30 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+sealed class SshConnectResult {
+    data class Connected(val session: HostSession) : SshConnectResult()
+    data class HostKeyUnknown(val fingerprint: String, val algorithm: String) : SshConnectResult()
+    data class HostKeyChanged(
+        val expectedFingerprint: String,
+        val actualFingerprint: String,
+        val algorithm: String
+    ) : SshConnectResult()
+    data class Failed(val message: String) : SshConnectResult()
+    data object NativeLibsMissing : SshConnectResult()
+}
+
+data class HostKeyPrompt(
+    val hostId: String,
+    val hostname: String,
+    val fingerprint: String,
+    val algorithm: String,
+    val expectedFingerprint: String?
+) {
+    val isChanged: Boolean get() = expectedFingerprint != null
+}
+
 /**
  * Abstraction over a host session.
- *
- * When native `.so` libraries + Kotlin UniFFI bindings are built via
- * `scripts/build-android-ffi.sh`, implement `UniFfiHostSession` wrapping
- * `uniffi.pidesk_ffi.PiDeskSession` behind this exact interface.
  */
 interface HostSession {
     suspend fun pollMetrics(): SystemMetrics

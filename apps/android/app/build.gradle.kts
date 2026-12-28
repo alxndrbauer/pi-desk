@@ -70,6 +70,13 @@ android {
     shaders = false
   }
 
+  val hasNativeFfi = file("src/main/java/uniffi/pidesk_ffi/pidesk_ffi.kt").exists()
+  sourceSets {
+    getByName("main") {
+      kotlin.srcDir(if (hasNativeFfi) "src/ffi/kotlin" else "src/noffi/kotlin")
+    }
+  }
+
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -100,6 +107,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation("androidx.compose.material:material-icons-core")
+  implementation("net.java.dev.jna:jna:5.18.1@aar")
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests
