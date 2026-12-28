@@ -1,24 +1,26 @@
 version: 2
 updates:
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    groups:
-      rust-dependencies:
-        patterns:
-          - "*"
-
   - package-ecosystem: "gradle"
     directory: "/apps/android"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      android-dependencies:
-        patterns:
-          - "*"
+      android-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -26,6 +28,6 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
-      actions-dependencies:
+      actions-all:
         patterns:
           - "*"
