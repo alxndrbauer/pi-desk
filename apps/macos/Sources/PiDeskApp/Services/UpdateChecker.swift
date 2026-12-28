@@ -14,19 +14,45 @@ enum UpdateChecker {
     }
 
     static func isNewer(_ remote: String, than current: String) -> Bool {
-        let parse: (String) -> [Int] = { raw in
-            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let splitSemver: (String) -> ([Int], String?) = { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: #"^[vV]"#, with: "", options: .regularExpression)
-                .split(separator: "-", maxSplits: 1).first.map(String.init) ?? ""
-            return clean.split(separator: ".").map { Int($0) ?? 0 }
+            let withoutBuild = trimmed.split(separator: "+", maxSplits: 1).first.map(String.init) ?? ""
+            let parts = withoutBuild.split(separator: "-", maxSplits: 1)
+            let core = parts.first.map(String.init) ?? ""
+            let pre = parts.count > 1 ? String(parts[1]) : nil
+            let nums = core.split(separator: ".").map { Int($0) ?? 0 }
+            return (nums, pre?.isEmpty == true ? nil : pre)
         }
-        let r = parse(remote)
-        let c = parse(current)
-        let count = max(r.count, c.count)
+        let (rNums, rPre) = splitSemver(remote)
+        let (cNums, cPre) = splitSemver(current)
+        let count = max(rNums.count, cNums.count)
         for i in 0..<count {
-            let rv = i < r.count ? r[i] : 0
-            let cv = i < c.count ? c[i] : 0
+            let rv = i < rNums.count ? rNums[i] : 0
+            let cv = i < cNums.count ? cNums[i] : 0
             if rv != cv { return rv > cv }
+        }
+        if rPre == nil && cPre != nil { return true }
+        if rPre != nil && cPre == nil { return false }
+        if let rPre, let cPre {
+            let rParts = rPre.split(separator: ".").map(String.init)
+            let cParts = cPre.split(separator: ".").map(String.init)
+            let preCount = max(rParts.count, cParts.count)
+            for i in 0..<preCount {
+                guard i < rParts.count else { return false }
+                guard i < cParts.count else { return true }
+                let rp = rParts[i]
+                let cp = cParts[i]
+                if let rInt = Int(rp), let cInt = Int(cp) {
+                    if rInt != cInt { return rInt > cInt }
+                } else if Int(rp) != nil {
+                    return false
+                } else if Int(cp) != nil {
+                    return true
+                } else if rp != cp {
+                    return rp > cp
+                }
+            }
         }
         return false
     }

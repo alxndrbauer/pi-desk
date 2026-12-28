@@ -28,8 +28,13 @@ object HostExportCrypto {
                 ConnectionMode.AGENT -> "Agent"
                 ConnectionMode.DEMO -> "Demo"
             }
-            val authName = when (h.authKind) {
-                AuthKind.SSH_KEY -> "SshKey"
+            val authValue: Any = when (h.authKind) {
+                AuthKind.SSH_KEY -> JSONObject().put(
+                    "SshKey",
+                    JSONObject()
+                        .put("key_path", JSONObject.NULL)
+                        .put("has_passphrase", false)
+                )
                 AuthKind.PASSWORD -> "Password"
             }
             hostsArray.put(
@@ -40,7 +45,7 @@ object HostExportCrypto {
                     put("port", h.port)
                     put("username", h.username)
                     put("mode", modeName)
-                    put("auth_method", authName)
+                    put("auth_method", authValue)
                     put("save_sudo_password", h.saveSudoPassword)
                 }
             )
@@ -118,7 +123,8 @@ object HostExportCrypto {
             val obj = arr.optJSONObject(i) ?: continue
             val hostname = obj.optString("hostname", "").takeIf { it.isNotEmpty() } ?: continue
             val name = obj.optString("name", "").ifEmpty { hostname }
-            val port = obj.optInt("port", 22)
+            val rawPort = obj.optInt("port", 22)
+            val port = if (rawPort in 1..65535) rawPort else 22
             val username = obj.optString("username", "").ifEmpty { "pi" }
             val mode = when (obj.optString("mode", "Ssh")) {
                 "Agent", "AGENT" -> ConnectionMode.AGENT

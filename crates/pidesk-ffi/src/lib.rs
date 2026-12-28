@@ -752,6 +752,10 @@ impl PiDeskSession {
         self.backend.capabilities().into()
     }
 
+    pub fn disconnect(&self) {
+        let _ = self.rt.block_on(self.backend.disconnect());
+    }
+
     pub fn poll_metrics(&self) -> Result<FfiSystemMetrics, FfiError> {
         let sample = self
             .rt

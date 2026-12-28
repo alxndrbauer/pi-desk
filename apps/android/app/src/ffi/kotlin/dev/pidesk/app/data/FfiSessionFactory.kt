@@ -303,7 +303,7 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
         }
     }
 
-    override suspend fun serviceAction(unit: String, action: ServiceAction) = withContext(Dispatchers.IO) {
+    override suspend fun serviceAction(unit: String, action: ServiceAction, sudoPassword: String?) = withContext(Dispatchers.IO) {
         val act = when (action) {
             ServiceAction.START -> FfiServiceAction.START
             ServiceAction.STOP -> FfiServiceAction.STOP
@@ -312,7 +312,11 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
             ServiceAction.ENABLE -> FfiServiceAction.ENABLE
             ServiceAction.DISABLE -> FfiServiceAction.DISABLE
         }
-        native.serviceAction(unit, act, null)
+        try {
+            native.serviceAction(unit, act, sudoPassword)
+        } catch (e: FfiException.SudoRequired) {
+            throw SudoRequiredException(e.msg)
+        }
     }
 
     override suspend fun fetchServiceLogs(unit: String, tail: Int): List<LogLine> = withContext(Dispatchers.IO) {
@@ -393,17 +397,31 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
         }
     }
 
-    override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction) = withContext(Dispatchers.IO) {
+    override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction, sudoPassword: String?) = withContext(Dispatchers.IO) {
         val act = when (action) {
             GpioPinAction.SET_HIGH -> FfiGpioPinAction.SET_HIGH
             GpioPinAction.SET_LOW -> FfiGpioPinAction.SET_LOW
             GpioPinAction.SET_INPUT -> FfiGpioPinAction.SET_INPUT
             GpioPinAction.SET_OUTPUT -> FfiGpioPinAction.SET_OUTPUT
         }
-        native.setGpioPin(bcmGpio.toUByte(), act, null)
+        try {
+            native.setGpioPin(bcmGpio.toUByte(), act, sudoPassword)
+        } catch (e: FfiException.SudoRequired) {
+            throw SudoRequiredException(e.msg)
+        }
     }
 
-    override suspend fun reboot() = withContext(Dispatchers.IO) {
-        native.systemAction(FfiSystemAction.REBOOT, null)
+    override suspend fun reboot(sudoPassword: String?) = withContext(Dispatchers.IO) {
+        try {
+            native.systemAction(FfiSystemAction.REBOOT, sudoPassword)
+        } catch (e: FfiException.SudoRequired) {
+            throw SudoRequiredException(e.msg)
+        }
+    }
+
+    override fun disconnect() {
+        runCatching { terminal?.stop() }
+        terminal = null
+        runCatching { native.disconnect() }
     }
 }

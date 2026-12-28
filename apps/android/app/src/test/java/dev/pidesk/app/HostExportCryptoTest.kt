@@ -57,4 +57,24 @@ class HostExportCryptoTest {
         }
         assertTrue(failed)
     }
+
+    @Test
+    fun exportsSshKeyInRustSerdeFormatAndClampsInvalidPort() {
+        val hosts = listOf(
+            HostProfile(
+                id = "pi-key",
+                name = "Key Host",
+                hostname = "192.0.2.50",
+                port = 99999,
+                username = "pi",
+                mode = ConnectionMode.SSH,
+                authKind = AuthKind.SSH_KEY
+            )
+        )
+        val uri = HostExportCrypto.exportHostsUri(hosts, "correct-horse-battery")
+        val imported = HostExportCrypto.importHostsUri(uri, "correct-horse-battery")
+        assertEquals(1, imported.size)
+        assertEquals(AuthKind.SSH_KEY, imported[0].authKind)
+        assertEquals(22, imported[0].port)
+    }
 }

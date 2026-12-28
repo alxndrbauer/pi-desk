@@ -16,21 +16,41 @@ object UpdateChecker {
     private const val ALLOWED_PREFIX = "https://github.com/alxndrbauer/pi-desk/releases/"
 
     fun isNewer(remote: String, current: String): Boolean {
-        fun parse(raw: String): List<Int> =
-            raw.trim()
-                .removePrefix("v")
-                .removePrefix("V")
-                .substringBefore('-')
-                .split('.')
-                .map { it.toIntOrNull() ?: 0 }
+        fun splitSemver(raw: String): Pair<List<Int>, String?> {
+            val clean = raw.trim().removePrefix("v").removePrefix("V")
+            val core = clean.substringBefore('-').substringBefore('+')
+            val pre = if ('-' in clean) clean.substringAfter('-').substringBefore('+') else null
+            val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
+            return nums to pre?.takeIf { it.isNotEmpty() }
+        }
 
-        val r = parse(remote)
-        val c = parse(current)
-        val maxLen = maxOf(r.size, c.size)
+        val (rNums, rPre) = splitSemver(remote)
+        val (cNums, cPre) = splitSemver(current)
+        val maxLen = maxOf(rNums.size, cNums.size)
         for (i in 0 until maxLen) {
-            val rv = r.getOrElse(i) { 0 }
-            val cv = c.getOrElse(i) { 0 }
+            val rv = rNums.getOrElse(i) { 0 }
+            val cv = cNums.getOrElse(i) { 0 }
             if (rv != cv) return rv > cv
+        }
+        if (rPre == null && cPre != null) return true
+        if (rPre != null && cPre == null) return false
+        if (rPre != null && cPre != null) {
+            val rParts = rPre.split('.')
+            val cParts = cPre.split('.')
+            val preLen = maxOf(rParts.size, cParts.size)
+            for (i in 0 until preLen) {
+                val rp = rParts.getOrNull(i) ?: return false
+                val cp = cParts.getOrNull(i) ?: return true
+                val rInt = rp.toIntOrNull()
+                val cInt = cp.toIntOrNull()
+                val cmp = when {
+                    rInt != null && cInt != null -> rInt.compareTo(cInt)
+                    rInt != null -> -1
+                    cInt != null -> 1
+                    else -> rp.compareTo(cp)
+                }
+                if (cmp != 0) return cmp > 0
+            }
         }
         return false
     }

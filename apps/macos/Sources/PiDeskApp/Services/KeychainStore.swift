@@ -10,17 +10,28 @@ enum KeychainStore {
 
     static func saveSecret(_ secret: String, for account: String) {
         guard let data = secret.data(using: .utf8) else { return }
-        let query: [String: Any] = [
+        let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
 
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(attrs as CFDictionary, nil)
+        var addAttrs = baseQuery
+        addAttrs[kSecValueData as String] = data
+        addAttrs[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        var status = SecItemAdd(addAttrs as CFDictionary, nil)
+
+        if status == errSecDuplicateItem {
+            let updateAttrs: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ]
+            status = SecItemUpdate(baseQuery as CFDictionary, updateAttrs as CFDictionary)
+            if status != errSecSuccess {
+                SecItemDelete(baseQuery as CFDictionary)
+                status = SecItemAdd(addAttrs as CFDictionary, nil)
+            }
+        }
         if status != errSecSuccess {
             logger.error("Failed to save Keychain item (OSStatus \(status))")
         }

@@ -38,5 +38,5 @@ First public beta release. Pi-Desk is usable for daily Raspberry Pi management, 
 
 ### Security
 - Strict SSH host-key verification with TOFU prompt and known_hosts persistence
-- Passwords, passphrases, and private keys stay in macOS Keychain or Android EncryptedSharedPreferences
+- Passwords, passphrases, and private keys stay in macOS Keychain or Android Keystore (AES-256-GCM)
 - Signed Android release builds and SLSA build provenance attestations for release artifacts

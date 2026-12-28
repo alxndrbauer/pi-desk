@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +65,11 @@ class MdnsDiscoveryManager(context: Context) {
         }
     }
 
+    fun close() {
+        stop()
+        ioScope.cancel()
+    }
+
     suspend fun scanLanSsh(timeoutMs: Int = 350): List<DiscoveredHost> = withContext(Dispatchers.IO) {
         val localIp = detectLocalIpv4() ?: return@withContext emptyList()
         val parts = localIp.hostAddress?.split(".") ?: return@withContext emptyList()
@@ -95,7 +101,10 @@ class MdnsDiscoveryManager(context: Context) {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(ip, port), timeoutMs)
             socket.soTimeout = 250
-            val line = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()?.trim() ?: return@runCatching null
+            val buf = ByteArray(256)
+            val n = socket.getInputStream().read(buf)
+            if (n <= 0) return@runCatching null
+            val line = String(buf, 0, n, Charsets.UTF_8).lineSequence().firstOrNull()?.trim() ?: return@runCatching null
             if (!line.startsWith("SSH-")) return@runCatching null
             val banner = line.removePrefix("SSH-2.0-").removePrefix("SSH-1.99-").trim()
             val label = if (banner.isEmpty()) "SSH" else "SSH · $banner"

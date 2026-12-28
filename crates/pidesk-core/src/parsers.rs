@@ -37,7 +37,7 @@ pub fn parse_proc_stat(input: &str) -> Result<Vec<CpuTimes>, PiDeskError> {
             continue;
         }
         let idle = nums[3].saturating_add(nums.get(4).copied().unwrap_or(0));
-        let total: u64 = nums.iter().copied().sum();
+        let total: u64 = nums.iter().copied().fold(0_u64, u64::saturating_add);
         out.push(CpuTimes {
             label: label.to_string(),
             total,
@@ -118,10 +118,10 @@ pub fn parse_meminfo(input: &str) -> Result<MemoryInfo, PiDeskError> {
     let swap_used_kb = swap_total_kb.saturating_sub(swap_free_kb);
 
     Ok(MemoryInfo {
-        ram_total_bytes: total_kb * 1024,
-        ram_used_bytes: used_kb * 1024,
-        swap_total_bytes: swap_total_kb * 1024,
-        swap_used_bytes: swap_used_kb * 1024,
+        ram_total_bytes: total_kb.saturating_mul(1024),
+        ram_used_bytes: used_kb.saturating_mul(1024),
+        swap_total_bytes: swap_total_kb.saturating_mul(1024),
+        swap_used_bytes: swap_used_kb.saturating_mul(1024),
     })
 }
 
@@ -297,7 +297,7 @@ pub fn parse_ps_output(input: &str) -> Vec<ProcessInfo> {
             command,
             user,
             cpu_percent,
-            memory_bytes: rss_kb * 1024,
+            memory_bytes: rss_kb.saturating_mul(1024),
             memory_percent,
             state,
         });

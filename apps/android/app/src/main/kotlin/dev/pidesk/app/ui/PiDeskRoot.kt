@@ -413,6 +413,39 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         )
     }
 
+    state.pendingSudoAction?.let {
+        var sudoPassword by remember(it) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = vm::dismissPendingSudoPrompt,
+            title = { Text(stringResource(R.string.sudo_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.sudo_prompt))
+                    OutlinedTextField(
+                        value = sudoPassword,
+                        onValueChange = { sudoPassword = it },
+                        label = { Text(stringResource(R.string.sudo_password_label)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = sudoPassword.isNotEmpty(),
+                    onClick = { vm.submitPendingSudoPassword(sudoPassword) }
+                ) {
+                    Text(stringResource(R.string.sudo_submit))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissPendingSudoPrompt) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     if (confirmReboot) {
         val hostLabel = state.selectedHost?.hostname ?: "Host"
         AlertDialog(
@@ -608,7 +641,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         ) { uri ->
             if (uri != null) {
                 val content = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readNBytes(65_536)
+                        String(bytes, Charsets.UTF_8)
+                    }
                 }.getOrNull()
                 if (!content.isNullOrBlank()) {
                     privateKeyPem = content
@@ -697,7 +733,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     enabled = canSubmit,
                     onClick = {
                         if (canSubmit) {
-                            val parsedPort = portText.toIntOrNull() ?: 22
+                            val parsedPort = (portText.toIntOrNull() ?: 22).coerceIn(1, 65535)
                             val auth = if (usePassword) AuthKind.PASSWORD else AuthKind.SSH_KEY
                             vm.addHost(
                                 name = name.trim(),

@@ -32,9 +32,12 @@ case "$(uname -m)" in
 esac
 
 if [[ -z "$VERSION" ]]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -nE 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -nE 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' | head -n1 || true)"
   if [[ -z "$VERSION" ]]; then
-    echo "Failed to resolve latest release tag from GitHub." >&2
+    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" | sed -nE 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' | head -n1 || true)"
+  fi
+  if [[ -z "$VERSION" ]]; then
+    echo "Failed to resolve release tag from GitHub. Pass --version vX.Y.Z explicitly." >&2
     exit 1
   fi
 fi
@@ -56,12 +59,13 @@ tar -xzf "${TMP_DIR}/${ASSET}" -C "$TMP_DIR"
 install -m 0755 "${TMP_DIR}/pidesk-agent" /usr/local/bin/pidesk-agent
 install -m 0644 "${TMP_DIR}/pidesk-agent.service" /etc/systemd/system/pidesk-agent.service
 
-if id -u pi >/dev/null 2>&1; then
-  mkdir -p /var/lib/pidesk-agent
-  chown pi:pi /var/lib/pidesk-agent
-else
-  mkdir -p /var/lib/pidesk-agent
+if ! id -u pidesk-agent >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin pidesk-agent
 fi
+
+mkdir -p /var/lib/pidesk-agent
+chown pidesk-agent:pidesk-agent /var/lib/pidesk-agent
+chmod 0700 /var/lib/pidesk-agent
 
 if [[ ! -f /etc/pidesk-agent.env ]]; then
   if command -v openssl >/dev/null 2>&1; then
@@ -74,9 +78,12 @@ if [[ ! -f /etc/pidesk-agent.env ]]; then
 PIDESK_AGENT_BIND=127.0.0.1:9443
 PIDESK_AGENT_TOKEN=${TOKEN}
 EOF
-  chmod 0600 /etc/pidesk-agent.env
-  echo "==> Generated new agent token in /etc/pidesk-agent.env (chmod 600)."
+  chown root:pidesk-agent /etc/pidesk-agent.env
+  chmod 0640 /etc/pidesk-agent.env
+  echo "==> Generated new agent token in /etc/pidesk-agent.env (chmod 640, root:pidesk-agent)."
 else
+  chown root:pidesk-agent /etc/pidesk-agent.env
+  chmod 0640 /etc/pidesk-agent.env
   echo "==> Keeping existing /etc/pidesk-agent.env."
 fi
 

@@ -49,6 +49,8 @@ data class HostKeyPrompt(
     val isChanged: Boolean get() = expectedFingerprint != null
 }
 
+class SudoRequiredException(message: String) : Exception(message)
+
 /**
  * Abstraction over a host session.
  */
@@ -62,7 +64,7 @@ interface HostSession {
     suspend fun fetchContainerLogs(id: String, tail: Int = 200): List<LogLine>
     fun streamContainerLogs(id: String, tail: Int = 200): Flow<LogLine>
     suspend fun listServices(): List<SystemdService>
-    suspend fun serviceAction(unit: String, action: ServiceAction)
+    suspend fun serviceAction(unit: String, action: ServiceAction, sudoPassword: String? = null)
     suspend fun fetchServiceLogs(unit: String, tail: Int = 200): List<LogLine>
     suspend fun runTerminalCommand(command: String): String
     suspend fun listDirectory(path: String): DirectoryListing
@@ -71,8 +73,9 @@ interface HostSession {
     suspend fun createDirectory(path: String)
     suspend fun deletePath(path: String)
     suspend fun listGpioPins(): List<GpioPin>
-    suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction)
-    suspend fun reboot()
+    suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction, sudoPassword: String? = null)
+    suspend fun reboot(sudoPassword: String? = null)
+    fun disconnect() {}
 }
 
 /**
@@ -319,7 +322,7 @@ class DemoHostSession(private val hostname: String) : HostSession {
         }
     }
 
-    override suspend fun reboot() {
+    override suspend fun reboot(sudoPassword: String?) {
         // No-op in Demo mode
     }
 
@@ -335,7 +338,7 @@ class DemoHostSession(private val hostname: String) : HostSession {
 
     override suspend fun listServices(): List<SystemdService> = services.toList()
 
-    override suspend fun serviceAction(unit: String, action: ServiceAction) {
+    override suspend fun serviceAction(unit: String, action: ServiceAction, sudoPassword: String?) {
         val idx = services.indexOfFirst { it.unit == unit }
         if (idx >= 0) {
             val s = services[idx]
@@ -473,7 +476,7 @@ class DemoHostSession(private val hostname: String) : HostSession {
 
     override suspend fun listGpioPins(): List<GpioPin> = demoGpio.toList()
 
-    override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction) {
+    override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction, sudoPassword: String?) {
         val idx = demoGpio.indexOfFirst { it.bcmGpio == bcmGpio }
         if (idx >= 0) {
             val p = demoGpio[idx]

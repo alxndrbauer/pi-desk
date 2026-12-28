@@ -184,15 +184,17 @@ impl SshBackend {
         command: &str,
         stdin_data: Option<&[u8]>,
     ) -> Result<(i32, String, String), PiDeskError> {
-        let guard = self.session.lock().await;
-        let handle = guard
-            .as_ref()
-            .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
-
-        let mut channel = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+        const MAX_CMD_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+        let mut channel = {
+            let guard = self.session.lock().await;
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+            handle
+                .channel_open_session()
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
+        };
 
         channel
             .exec(true, command)
@@ -211,15 +213,40 @@ impl SshBackend {
         let mut stderr = Vec::new();
         let mut exit_code = 0_i32;
 
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext: 1 } => {
-                    stderr.extend_from_slice(&data)
+        let wait_res = tokio::time::timeout(Duration::from_secs(25), async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => {
+                        if stdout.len().saturating_add(data.len()) > MAX_CMD_OUTPUT_BYTES {
+                            let _ = channel.close().await;
+                            return Err(PiDeskError::InvalidInput(
+                                "Command output exceeded 4 MiB limit".into(),
+                            ));
+                        }
+                        stdout.extend_from_slice(&data);
+                    }
+                    ChannelMsg::ExtendedData { data, ext: 1 } => {
+                        if stderr.len().saturating_add(data.len()) <= MAX_CMD_OUTPUT_BYTES {
+                            stderr.extend_from_slice(&data);
+                        }
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    _ => {}
                 }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
-                _ => {}
             }
+            Ok::<(), PiDeskError>(())
+        })
+        .await;
+
+        match wait_res {
+            Err(_) => {
+                let _ = channel.close().await;
+                return Err(PiDeskError::ConnectionFailed(
+                    "SSH command timed out after 25s".into(),
+                ));
+            }
+            Ok(Err(e)) => return Err(e),
+            Ok(Ok(())) => {}
         }
 
         Ok((
@@ -241,15 +268,16 @@ impl SshBackend {
     }
 
     async fn exec_raw_bytes(&self, command: &str, max_bytes: u64) -> Result<Vec<u8>, PiDeskError> {
-        let guard = self.session.lock().await;
-        let handle = guard
-            .as_ref()
-            .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
-
-        let mut channel = handle
-            .channel_open_session()
-            .await
-            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+        let mut channel = {
+            let guard = self.session.lock().await;
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+            handle
+                .channel_open_session()
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
+        };
 
         channel
             .exec(true, command)
@@ -260,23 +288,40 @@ impl SshBackend {
         let mut stderr = Vec::new();
         let mut exit_code = 0_i32;
 
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => {
-                    if (stdout.len() + data.len()) as u64 > max_bytes {
-                        let _ = channel.close().await;
-                        return Err(PiDeskError::InvalidInput(format!(
-                            "File exceeds {max_bytes} byte limit"
-                        )));
+        let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => {
+                        if (stdout.len() + data.len()) as u64 > max_bytes {
+                            let _ = channel.close().await;
+                            return Err(PiDeskError::InvalidInput(format!(
+                                "File exceeds {max_bytes} byte limit"
+                            )));
+                        }
+                        stdout.extend_from_slice(&data);
                     }
-                    stdout.extend_from_slice(&data);
+                    ChannelMsg::ExtendedData { data, ext: 1 } => {
+                        if stderr.len().saturating_add(data.len()) <= 65_536 {
+                            stderr.extend_from_slice(&data);
+                        }
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    _ => {}
                 }
-                ChannelMsg::ExtendedData { data, ext: 1 } => {
-                    stderr.extend_from_slice(&data)
-                }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
-                _ => {}
             }
+            Ok::<(), PiDeskError>(())
+        })
+        .await;
+
+        match wait_res {
+            Err(_) => {
+                let _ = channel.close().await;
+                return Err(PiDeskError::ConnectionFailed(
+                    "SSH file transfer timed out after 30s".into(),
+                ));
+            }
+            Ok(Err(e)) => return Err(e),
+            Ok(Ok(())) => {}
         }
 
         if exit_code != 0 {
@@ -1066,6 +1111,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let target_expr = if trimmed.is_empty() || trimmed == "~" {
             "\"$HOME\"".to_string()
         } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            validate_remote_path(rest)?;
             format!("\"$HOME/\"{}", shell_escape_single(rest))
         } else {
             validate_remote_path(trimmed)?;
@@ -1138,15 +1184,26 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
 
         let mut stderr = Vec::new();
         let mut exit_code = 0_i32;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::ExtendedData { data, ext: 1 } => {
-                    stderr.extend_from_slice(&data)
+        let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::ExtendedData { data, ext: 1 } => {
+                        if stderr.len().saturating_add(data.len()) <= 65_536 {
+                            stderr.extend_from_slice(&data);
+                        }
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::Eof => {}
+                    _ => {}
                 }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
-                ChannelMsg::Eof => {}
-                _ => {}
             }
+        })
+        .await;
+        if wait_res.is_err() {
+            let _ = channel.close().await;
+            return Err(PiDeskError::ConnectionFailed(
+                "SSH file write timed out after 30s".into(),
+            ));
         }
 
         if exit_code != 0 {
@@ -1191,9 +1248,9 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         action: GpioPinAction,
         sudo_password: Option<&str>,
     ) -> Result<(), PiDeskError> {
-        if bcm_gpio > 27 {
+        if !(2..=27).contains(&bcm_gpio) {
             return Err(PiDeskError::InvalidInput(format!(
-                "BCM GPIO {bcm_gpio} out of range (0..=27)"
+                "BCM GPIO {bcm_gpio} is not controllable (allowed: 2..=27)"
             )));
         }
         let args = match action {
@@ -1202,7 +1259,9 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             GpioPinAction::SetInput => "ip",
             GpioPinAction::SetOutput => "op",
         };
-        let direct_cmd = format!("pinctrl set {bcm_gpio} {args}");
+        let direct_cmd = format!(
+            "pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}"
+        );
         let (code, _out, stderr) = self.exec_command(&direct_cmd).await?;
         if code == 0 {
             return Ok(());
@@ -1210,11 +1269,15 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
 
         let (scode, _sout, sstderr) = if let Some(pw) = sudo_password {
             let stdin_payload = format!("{pw}\n");
-            let sudo_cmd = format!("sudo -S -p '' pinctrl set {bcm_gpio} {args}");
+            let sudo_cmd = format!(
+                "sudo -S -p '' sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
+            );
             self.exec_command_with_stdin(&sudo_cmd, Some(stdin_payload.as_bytes()))
                 .await?
         } else {
-            let sudo_cmd = format!("sudo -n pinctrl set {bcm_gpio} {args}");
+            let sudo_cmd = format!(
+                "sudo -n sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
+            );
             self.exec_command(&sudo_cmd).await?
         };
         if scode != 0 {

@@ -5,16 +5,19 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=pi
-Group=pi
+User=pidesk-agent
+Group=pidesk-agent
 EnvironmentFile=/etc/pidesk-agent.env
-ExecStart=/usr/local/bin/pidesk-agent --bind ${PIDESK_AGENT_BIND:-127.0.0.1:9443} --data-dir /var/lib/pidesk-agent
+ExecStart=/usr/local/bin/pidesk-agent --data-dir /var/lib/pidesk-agent
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
 ReadWritePaths=/var/lib/pidesk-agent
 
 [Install]

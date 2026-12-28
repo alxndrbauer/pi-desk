@@ -11,7 +11,7 @@ if [[ "${1:-}" == "--release" ]]; then
 fi
 
 echo "==> Building pidesk-ffi ($PROFILE)..."
-cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pidesk-ffi $CARGO_FLAGS
+cargo build --locked --manifest-path "$ROOT_DIR/Cargo.toml" -p pidesk-ffi $CARGO_FLAGS
 
 LIB_PATH="$ROOT_DIR/target/$PROFILE/libpidesk_ffi.a"
 SWIFT_GEN_DIR="$ROOT_DIR/apps/macos/Sources/PiDeskFFI/Generated"
@@ -21,7 +21,7 @@ VENDOR_DIR="$ROOT_DIR/apps/macos/Vendor"
 mkdir -p "$SWIFT_GEN_DIR" "$C_INCLUDE_DIR" "$VENDOR_DIR"
 
 echo "==> Generating Swift UniFFI bindings..."
-cargo run --manifest-path "$ROOT_DIR/Cargo.toml" -p pidesk-ffi --bin uniffi-bindgen -- \
+cargo run --locked --manifest-path "$ROOT_DIR/Cargo.toml" -p pidesk-ffi --bin uniffi-bindgen -- \
   generate --library "$LIB_PATH" \
   --language swift \
   --out-dir "$SWIFT_GEN_DIR"

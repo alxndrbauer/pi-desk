@@ -15,6 +15,7 @@ import dev.pidesk.app.data.HostStore
 import dev.pidesk.app.data.MdnsDiscoveryManager
 import dev.pidesk.app.data.SecretStore
 import dev.pidesk.app.data.SshConnectResult
+import dev.pidesk.app.data.SudoRequiredException
 import dev.pidesk.app.data.UpdateChecker
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
@@ -46,6 +47,12 @@ enum class NavTab { OVERVIEW, PROCESSES, DOCKER, SERVICES, TOOLS }
 enum class ToolsSubTab { TERMINAL, FILES, GPIO }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
+sealed class PendingSudoAction {
+    data class Service(val unit: String, val action: ServiceAction) : PendingSudoAction()
+    data class Gpio(val bcmGpio: Int, val action: GpioPinAction) : PendingSudoAction()
+    data object Reboot : PendingSudoAction()
+}
+
 data class PiDeskUiState(
     val hosts: List<HostProfile> = emptyList(),
     val selectedHostId: String? = null,
@@ -75,6 +82,7 @@ data class PiDeskUiState(
     val availableUpdate: AvailableUpdate? = null,
     val updateCheckEnabled: Boolean = true,
     val pendingHostKeyPrompt: HostKeyPrompt? = null,
+    val pendingSudoAction: PendingSudoAction? = null,
     val isConnecting: Boolean = false,
     val errorMessage: String? = null
 ) {
@@ -314,17 +322,23 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun performServiceAction(unit: String, action: ServiceAction) {
+    fun performServiceAction(unit: String, action: ServiceAction, sudoPassword: String? = null) {
         val current = session ?: return
         viewModelScope.launch {
-            runCatching { current.serviceAction(unit, action) }
+            runCatching { current.serviceAction(unit, action, sudoPassword) }
                 .onSuccess {
                     refreshServices()
                     if (_uiState.value.selectedServiceUnit == unit) {
                         selectServiceLogs(unit)
                     }
                 }
-                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+                .onFailure { e ->
+                    if (e is SudoRequiredException) {
+                        _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.Service(unit, action)) }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
         }
     }
 
@@ -447,21 +461,47 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun performGpioAction(bcmGpio: Int, action: GpioPinAction) {
+    fun performGpioAction(bcmGpio: Int, action: GpioPinAction, sudoPassword: String? = null) {
         val current = session ?: return
         viewModelScope.launch {
-            runCatching { current.setGpioPin(bcmGpio, action) }
+            runCatching { current.setGpioPin(bcmGpio, action, sudoPassword) }
                 .onSuccess { refreshGpio() }
-                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+                .onFailure { e ->
+                    if (e is SudoRequiredException) {
+                        _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.Gpio(bcmGpio, action)) }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
         }
     }
 
-    fun rebootHost() {
+    fun rebootHost(sudoPassword: String? = null) {
         val current = session ?: return
         viewModelScope.launch {
-            runCatching { current.reboot() }
-                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+            runCatching { current.reboot(sudoPassword) }
+                .onFailure { e ->
+                    if (e is SudoRequiredException) {
+                        _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.Reboot) }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
         }
+    }
+
+    fun submitPendingSudoPassword(password: String) {
+        val pending = _uiState.value.pendingSudoAction ?: return
+        _uiState.update { it.copy(pendingSudoAction = null) }
+        when (pending) {
+            is PendingSudoAction.Service -> performServiceAction(pending.unit, pending.action, password)
+            is PendingSudoAction.Gpio -> performGpioAction(pending.bcmGpio, pending.action, password)
+            PendingSudoAction.Reboot -> rebootHost(password)
+        }
+    }
+
+    fun dismissPendingSudoPrompt() {
+        _uiState.update { it.copy(pendingSudoAction = null) }
     }
 
     fun retryConnect() {
@@ -482,6 +522,8 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private fun connectSelectedHost(overrideExpectedFingerprint: String? = null) {
         pollJob?.cancel()
         logStreamJob?.cancel()
+        session?.disconnect()
+        session = null
         val host = _uiState.value.selectedHost
         if (host == null) {
             session = null
@@ -687,7 +729,11 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        mdns.stop()
+        pollJob?.cancel()
+        logStreamJob?.cancel()
+        session?.disconnect()
+        session = null
+        mdns.close()
         super.onCleared()
     }
 }

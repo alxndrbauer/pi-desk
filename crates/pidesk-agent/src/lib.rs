@@ -1,7 +1,7 @@
 use pidesk_core::backends::DemoPiBackend;
 use pidesk_core::parsers::{
-    compute_cpu_usage, compute_network_stats, parse_df_bytes, parse_loadavg, parse_meminfo,
-    parse_pinctrl_output, parse_proc_net_dev, parse_proc_stat, parse_ps_output,
+    compute_cpu_usage, compute_network_stats, parse_df_bytes, parse_docker_ps_json, parse_loadavg,
+    parse_meminfo, parse_pinctrl_output, parse_proc_net_dev, parse_proc_stat, parse_ps_output,
     parse_systemctl_units, parse_thermal_millicelsius, parse_vcgencmd_throttled, CpuTimes,
     NetCounters,
 };
@@ -96,10 +96,16 @@ fn open_private_append(path: &Path) -> std::io::Result<fs::File> {
     opts.create(true).append(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         opts.mode(0o600);
+        let file = opts.open(path)?;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        Ok(file)
     }
-    opts.open(path)
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
 }
 
 fn open_private_truncate(path: &Path) -> std::io::Result<fs::File> {
@@ -113,10 +119,12 @@ fn open_private_truncate(path: &Path) -> std::io::Result<fs::File> {
     opts.open(path)
 }
 
-fn load_persisted_history(path: &Path) -> VecDeque<SystemMetrics> {
+fn load_persisted_history(path: &Path) -> (VecDeque<SystemMetrics>, usize) {
     let mut out = VecDeque::new();
+    let mut total_lines = 0_usize;
     if let Ok(raw) = fs::read_to_string(path) {
         for line in raw.lines() {
+            total_lines += 1;
             if let Ok(sample) = serde_json::from_str::<SystemMetrics>(line) {
                 if out.len() >= MAX_HISTORY_SAMPLES {
                     out.pop_front();
@@ -125,7 +133,7 @@ fn load_persisted_history(path: &Path) -> VecDeque<SystemMetrics> {
             }
         }
     }
-    out
+    (out, total_lines)
 }
 
 fn append_history_jsonl(path: &Path, sample: &SystemMetrics) {
@@ -306,7 +314,10 @@ fn push_alert(queue: &mut VecDeque<AlertEvent>, alert: AlertEvent) {
 /// Starts the Pi-Agent TCP listener and background metric collector, returning the bound address.
 pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Error> {
     let history_path = config.data_dir.join("history.jsonl");
-    let initial_history = load_persisted_history(&history_path);
+    let (initial_history, persisted_lines) = load_persisted_history(&history_path);
+    if persisted_lines > MAX_HISTORY_SAMPLES {
+        compact_history_jsonl(&history_path, &initial_history);
+    }
     let demo_backend = if config.demo_mode {
         Some(DemoPiBackend::new("pi-agent-demo"))
     } else {
@@ -330,6 +341,9 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
         let mut guard = state.write().await;
         evaluate_alerts(&mut guard, &sample);
         guard.latest_metrics = Some(sample.clone());
+        if guard.history.len() >= MAX_HISTORY_SAMPLES {
+            guard.history.pop_front();
+        }
         guard.history.push_back(sample);
     }
 
@@ -349,21 +363,34 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
         loop {
             interval.tick().await;
             if let Some(sample) = collect_local_metrics(&collector_state).await {
-                let mut guard = collector_state.write().await;
-                evaluate_alerts(&mut guard, &sample);
-                guard.latest_metrics = Some(sample.clone());
-                if guard.history.len() >= MAX_HISTORY_SAMPLES {
-                    guard.history.pop_front();
-                }
-                guard.history.push_back(sample.clone());
-                guard.appends_since_compact += 1;
-                if guard.appends_since_compact >= 100
-                    && guard.history.len() >= MAX_HISTORY_SAMPLES
+                let mut compact_snapshot: Option<VecDeque<SystemMetrics>> = None;
                 {
-                    guard.appends_since_compact = 0;
-                    compact_history_jsonl(&collector_history_path, &guard.history);
+                    let mut guard = collector_state.write().await;
+                    evaluate_alerts(&mut guard, &sample);
+                    guard.latest_metrics = Some(sample.clone());
+                    if guard.history.len() >= MAX_HISTORY_SAMPLES {
+                        guard.history.pop_front();
+                    }
+                    guard.history.push_back(sample.clone());
+                    guard.appends_since_compact += 1;
+                    if guard.appends_since_compact >= 100
+                        && guard.history.len() >= MAX_HISTORY_SAMPLES
+                    {
+                        guard.appends_since_compact = 0;
+                        compact_snapshot = Some(guard.history.clone());
+                    }
+                }
+                let path_clone = collector_history_path.clone();
+                if let Some(snapshot) = compact_snapshot {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        compact_history_jsonl(&path_clone, &snapshot);
+                    })
+                    .await;
                 } else {
-                    append_history_jsonl(&collector_history_path, &sample);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        append_history_jsonl(&path_clone, &sample);
+                    })
+                    .await;
                 }
             }
         }
@@ -448,6 +475,9 @@ async fn handle_connection(
         let now = Instant::now();
         if failures.len() > 1024 {
             failures.retain(|_, (_, ts)| now.duration_since(*ts) < AUTH_FAILURE_WINDOW);
+            if failures.len() >= 2048 {
+                failures.clear();
+            }
         }
         if let Some(&(count, first_ts)) = failures.get(&peer_ip) {
             if now.duration_since(first_ts) < AUTH_FAILURE_WINDOW && count >= AUTH_FAILURE_LIMIT {
@@ -555,7 +585,8 @@ async fn fetch_containers(state: &RwLock<AgentState>) -> Vec<DockerContainer> {
             return demo.list_containers().await.unwrap_or_default();
         }
     }
-    vec![]
+    let out = run_cmd("docker", &["ps", "-a", "--format", "{{json .}}"]).await;
+    parse_docker_ps_json(&out)
 }
 
 async fn fetch_services(state: &RwLock<AgentState>) -> Vec<SystemdService> {

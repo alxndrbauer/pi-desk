@@ -36,7 +36,7 @@ If you have an Apple Developer ID Application certificate, export it as `.p12` a
 
 ## 2. Cutting a Release
 
-1. Update the version in `Cargo.toml` (for example `0.1.0`) and add release notes under `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` and `de-DE/changelogs/<versionCode>.txt`.
+1. Update the version in `Cargo.toml`, `apps/android/app/build.gradle.kts` (`pideskVersion` and `pideskVersionCode`), `UpdateChecker.swift`, and add release notes under `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` and `de-DE/changelogs/<versionCode>.txt`.
 2. Make sure `CI` is green on `main`.
 3. Create and push an annotated tag:
 
@@ -48,6 +48,7 @@ git push origin v0.1.0
 `release.yml` builds and attaches:
 - `Pi-Desk-macos-arm64.zip` (with `--release` Rust FFI)
 - `Pi-Desk-android-release.apk` (`github` flavor)
+- `Pi-Desk-android-fdroid-release.apk` (`fdroid` flavor without update checker)
 - `pidesk-agent-linux-x86_64.tar.gz` and `pidesk-agent-linux-aarch64.tar.gz`
 - `install-pidesk-agent.sh` and `SHA256SUMS.txt`
 - SLSA Build Provenance Attestations (`gh attestation verify`)
@@ -60,4 +61,4 @@ git push origin v0.1.0
 
 ### macOS (Homebrew Tap and In-App Update Notice)
 - The app includes an opt-in update notice checking `releases/latest` (users can dismiss or disable it).
-- For Homebrew, create a `alxndrbauer/homebrew-tap` repo with `Casks/pidesk.rb` pointing to `Pi-Desk-macos-arm64.zip` and its SHA-256 from `SHA256SUMS.txt`.
+- `alxndrbauer/homebrew-tap` hosts `Casks/pi-desk.rb` and `Casks/pi-desk@beta.rb`, both pointing to `Pi-Desk-macos-arm64.zip` and its SHA-256 from `SHA256SUMS.txt`. When `HOMEBREW_TAP_TOKEN` is set in repository secrets, `release.yml` bumps the matching cask automatically.

@@ -14,5 +14,8 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewer("0.1.0", "0.1.0"))
         assertFalse(UpdateChecker.isNewer("v0.1.0", "0.2.0"))
         assertFalse(UpdateChecker.isNewer("0.1.0-beta.1", "0.1.0"))
+        assertTrue(UpdateChecker.isNewer("0.1.0", "0.1.0-beta.2"))
+        assertTrue(UpdateChecker.isNewer("0.1.0-beta.2", "0.1.0-beta.1"))
+        assertFalse(UpdateChecker.isNewer("0.1.0-beta.2", "0.1.0"))
     }
 }

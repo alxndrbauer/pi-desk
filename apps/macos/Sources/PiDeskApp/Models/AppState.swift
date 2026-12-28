@@ -173,6 +173,7 @@ final class AppState {
     let bonjour = BonjourDiscoveryService()
 
     private var session: PiDeskSession?
+    private var connectTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var logStreamTask: Task<Void, Never>?
     private var activeLogStream: FfiLogStream?
@@ -251,10 +252,17 @@ final class AppState {
     }
 
     func connectSelectedHost() {
+        connectTask?.cancel()
+        connectTask = nil
         pollTask?.cancel()
         stopLogStream()
         closeTerminal()
+        let oldSession = session
         session = nil
+        if let oldSession {
+            Task.detached { oldSession.disconnect() }
+        }
+        isConnecting = false
         lastError = nil
         currentMetrics = nil
         history = []
@@ -289,7 +297,7 @@ final class AppState {
         let expectedFp = KeychainStore.loadSecret(for: "hostkey:\(host.id)")
         let profile = host.toFfiProfile()
 
-        Task {
+        connectTask = Task {
             do {
                 let newSession = try await Task.detached(priority: .userInitiated) {
                     try PiDeskSession.newSsh(
@@ -298,10 +306,15 @@ final class AppState {
                         expectedFingerprint: expectedFp
                     )
                 }.value
+                guard !Task.isCancelled, self.selectedHostId == host.id else {
+                    Task.detached { newSession.disconnect() }
+                    return
+                }
                 self.session = newSession
                 self.isConnecting = false
                 self.startPolling()
             } catch let ffiErr as FfiError {
+                guard !Task.isCancelled, self.selectedHostId == host.id else { return }
                 self.isConnecting = false
                 switch ffiErr {
                 case let .HostKeyUnknown(fingerprint, algorithm):
@@ -324,6 +337,7 @@ final class AppState {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
+                guard !Task.isCancelled, self.selectedHostId == host.id else { return }
                 self.isConnecting = false
                 self.lastError = error.localizedDescription
             }
