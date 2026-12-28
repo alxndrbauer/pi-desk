@@ -33,6 +33,8 @@ import dev.pidesk.app.model.RemoteFileEntry
 import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,9 +114,17 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
     private val mdns = MdnsDiscoveryManager(application)
     private var session: HostSession? = null
+    private var connectJob: Job? = null
     private var pollJob: Job? = null
     private var logStreamJob: Job? = null
     private val prevContainerCounters = mutableMapOf<String, CounterSnap>()
+
+    private fun disconnectAsync(old: HostSession?) {
+        if (old == null) return
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { old.disconnect() }
+        }
+    }
 
     init {
         mdns.start()
@@ -520,13 +530,14 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun connectSelectedHost(overrideExpectedFingerprint: String? = null) {
+        connectJob?.cancel()
         pollJob?.cancel()
         logStreamJob?.cancel()
-        session?.disconnect()
+        val oldSession = session
         session = null
+        disconnectAsync(oldSession)
         val host = _uiState.value.selectedHost
         if (host == null) {
-            session = null
             _uiState.update {
                 it.copy(
                     metrics = null,
@@ -547,6 +558,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     gpioPins = emptyList(),
                     terminalLines = emptyList(),
                     pendingHostKeyPrompt = null,
+                    pendingSudoAction = null,
                     isConnecting = false,
                     errorMessage = null
                 )
@@ -574,6 +586,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 gpioPins = emptyList(),
                 terminalLines = emptyList(),
                 pendingHostKeyPrompt = null,
+                pendingSudoAction = null,
                 isConnecting = host.mode != ConnectionMode.DEMO,
                 errorMessage = null
             )
@@ -592,12 +605,17 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        viewModelScope.launch {
+        connectJob = viewModelScope.launch {
             val secret = secretStore.loadSecret("ssh:${host.id}")
             val privateKeyPem = secretStore.loadSecret("sshkey:${host.id}")
             val expectedFp = overrideExpectedFingerprint ?: secretStore.loadSecret("hostkey:${host.id}")
             val res = FfiSessionFactory.connectSsh(host, secret, privateKeyPem, expectedFp)
-            if (_uiState.value.selectedHostId != host.id) return@launch
+            if (!isActive || _uiState.value.selectedHostId != host.id) {
+                if (res is SshConnectResult.Connected) {
+                    disconnectAsync(res.session)
+                }
+                return@launch
+            }
             when (res) {
                 is SshConnectResult.Connected -> {
                     session = res.session
@@ -657,6 +675,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startSessionPolling(active: HostSession) {
+        pollJob?.cancel()
         refreshServices()
         pollJob = viewModelScope.launch {
             while (isActive) {
@@ -729,9 +748,10 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        connectJob?.cancel()
         pollJob?.cancel()
         logStreamJob?.cancel()
-        session?.disconnect()
+        disconnectAsync(session)
         session = null
         mdns.close()
         super.onCleared()

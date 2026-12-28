@@ -17,9 +17,9 @@ object UpdateChecker {
 
     fun isNewer(remote: String, current: String): Boolean {
         fun splitSemver(raw: String): Pair<List<Int>, String?> {
-            val clean = raw.trim().removePrefix("v").removePrefix("V")
-            val core = clean.substringBefore('-').substringBefore('+')
-            val pre = if ('-' in clean) clean.substringAfter('-').substringBefore('+') else null
+            val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+            val core = clean.substringBefore('-')
+            val pre = if ('-' in clean) clean.substringAfter('-') else null
             val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
             return nums to pre?.takeIf { it.isNotEmpty() }
         }

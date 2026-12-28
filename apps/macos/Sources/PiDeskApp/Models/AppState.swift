@@ -1011,28 +1011,39 @@ final class AppState {
 
     private func pollOnce() async {
         guard let session else { return }
+        let activeHostId = selectedHostId
         do {
             let (metrics, hist) = try await Task.detached(priority: .utility) {
                 let m = try session.pollMetrics()
                 let h = session.metricsHistory()
                 return (m, h)
             }.value
+            guard !Task.isCancelled,
+                  self.selectedHostId == activeHostId,
+                  (self.session as AnyObject?) === (session as AnyObject) else { return }
             self.currentMetrics = metrics
             self.history = hist
             await refreshProcessesAndContainers()
         } catch {
+            guard !Task.isCancelled,
+                  self.selectedHostId == activeHostId,
+                  (self.session as AnyObject?) === (session as AnyObject) else { return }
             self.lastError = error.localizedDescription
         }
     }
 
     private func refreshProcessesAndContainers() async {
         guard let session else { return }
+        let activeHostId = selectedHostId
         let procs = try? await Task.detached(priority: .utility) {
             try session.listProcesses()
         }.value
         let conts = try? await Task.detached(priority: .utility) {
             try session.listContainers()
         }.value
+        guard !Task.isCancelled,
+              self.selectedHostId == activeHostId,
+              (self.session as AnyObject?) === (session as AnyObject) else { return }
         if let procs { self.processes = procs }
         if let conts {
             self.containers = conts

@@ -635,20 +635,36 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         var secret by remember { mutableStateOf("") }
         var privateKeyPem by remember { mutableStateOf("") }
         var keyFileName by remember { mutableStateOf<String?>(null) }
+        var keyFileTooLarge by remember { mutableStateOf(false) }
 
         val keyPickerLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
             if (uri != null) {
+                val maxKeyBytes = 65_536
+                var tooLarge = false
                 val content = runCatching {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val bytes = stream.readNBytes(65_536)
-                        String(bytes, Charsets.UTF_8)
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        while (true) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            if (out.size() + n > maxKeyBytes) {
+                                tooLarge = true
+                                break
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        if (tooLarge) null else out.toString(Charsets.UTF_8.name())
                     }
                 }.getOrNull()
-                if (!content.isNullOrBlank()) {
+                if (tooLarge) {
+                    keyFileTooLarge = true
+                } else if (!content.isNullOrBlank()) {
                     privateKeyPem = content
                     keyFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "SSH Key"
+                    keyFileTooLarge = false
                 }
             }
         }
@@ -670,6 +686,12 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             value = portText,
                             onValueChange = { portText = it },
                             label = { Text("Port") },
+                            supportingText = if (keyFileTooLarge) {
+                                { Text(stringResource(R.string.ssh_key_too_large)) }
+                            } else {
+                                null
+                            },
+                            isError = keyFileTooLarge,
                             singleLine = true,
                             modifier = Modifier.weight(0.35f)
                         )
@@ -733,7 +755,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     enabled = canSubmit,
                     onClick = {
                         if (canSubmit) {
-                            val parsedPort = (portText.toIntOrNull() ?: 22).coerceIn(1, 65535)
+                            val parsedPort = portText.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
                             val auth = if (usePassword) AuthKind.PASSWORD else AuthKind.SSH_KEY
                             vm.addHost(
                                 name = name.trim(),

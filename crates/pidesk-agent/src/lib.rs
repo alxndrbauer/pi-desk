@@ -113,10 +113,16 @@ fn open_private_truncate(path: &Path) -> std::io::Result<fs::File> {
     opts.create(true).write(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         opts.mode(0o600);
+        let file = opts.open(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        Ok(file)
     }
-    opts.open(path)
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
 }
 
 fn load_persisted_history(path: &Path) -> (VecDeque<SystemMetrics>, usize) {
@@ -476,7 +482,15 @@ async fn handle_connection(
         if failures.len() > 1024 {
             failures.retain(|_, (_, ts)| now.duration_since(*ts) < AUTH_FAILURE_WINDOW);
             if failures.len() >= 2048 {
-                failures.clear();
+                let mut by_ts: Vec<_> = failures
+                    .iter()
+                    .map(|(ip, (_, ts))| (*ip, *ts))
+                    .collect();
+                by_ts.sort_by_key(|(_, ts)| *ts);
+                let remove_count = failures.len().saturating_sub(1024);
+                for (ip, _) in by_ts.into_iter().take(remove_count) {
+                    failures.remove(&ip);
+                }
             }
         }
         if let Some(&(count, first_ts)) = failures.get(&peer_ip) {
@@ -607,6 +621,10 @@ async fn fetch_gpio(state: &RwLock<AgentState>) -> Vec<GpioPin> {
         }
     }
     let raw = run_cmd("pinctrl", &["get", "0-27"]).await;
+    if raw.trim().is_empty() {
+        let fallback = run_cmd("raspi-gpio", &["get", "0-27"]).await;
+        return parse_pinctrl_output(&fallback);
+    }
     parse_pinctrl_output(&raw)
 }
 

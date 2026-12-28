@@ -7,7 +7,11 @@ VERSION=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --version" >&2
+        exit 1
+      fi
+      VERSION="$2"
       shift 2
       ;;
     *)
@@ -64,7 +68,12 @@ if ! id -u pidesk-agent >/dev/null 2>&1; then
 fi
 
 mkdir -p /var/lib/pidesk-agent
-chown pidesk-agent:pidesk-agent /var/lib/pidesk-agent
+chown -R pidesk-agent:pidesk-agent /var/lib/pidesk-agent
+for grp in video gpio; do
+  if getent group "$grp" >/dev/null 2>&1; then
+    usermod -aG "$grp" pidesk-agent
+  fi
+done
 chmod 0700 /var/lib/pidesk-agent
 
 if [[ ! -f /etc/pidesk-agent.env ]]; then
@@ -92,3 +101,5 @@ systemctl enable pidesk-agent.service
 systemctl restart pidesk-agent.service
 
 echo "==> Pi-Agent ${VERSION} installed and running!"
+echo "    Optional: to allow Docker stats/container inspection, run:"
+echo "      sudo usermod -aG docker pidesk-agent && sudo systemctl restart pidesk-agent"

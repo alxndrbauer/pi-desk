@@ -35,7 +35,7 @@ class HostStore(context: Context) {
                 id = id,
                 name = name,
                 hostname = hostname,
-                port = obj.optInt("port", 22),
+                port = obj.optInt("port", 22).takeIf { it in 1..65535 } ?: 22,
                 username = obj.optString("username", "pi"),
                 mode = mode,
                 authKind = authKind,

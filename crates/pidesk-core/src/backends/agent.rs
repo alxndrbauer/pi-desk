@@ -28,6 +28,14 @@ impl AgentBackend {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, PiDeskError> {
+        if self.profile.hostname.contains(['\r', '\n'])
+            || self.token.contains(['\r', '\n'])
+            || path.contains(['\r', '\n'])
+        {
+            return Err(PiDeskError::InvalidInput(
+                "invalid control characters in agent request".to_string(),
+            ));
+        }
         let addr = format!("{}:{}", self.profile.hostname, self.profile.port);
         let mut stream = tokio::time::timeout(
             std::time::Duration::from_secs(5),

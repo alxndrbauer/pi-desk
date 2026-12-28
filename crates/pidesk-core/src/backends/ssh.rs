@@ -117,8 +117,8 @@ struct PrevSnapshot {
 /// Agentless SSH backend powered by `russh`.
 pub struct SshBackend {
     profile: HostProfile,
-    secret: Option<String>,
-    private_key_pem: Option<String>,
+    secret: Mutex<Option<String>>,
+    private_key_pem: Mutex<Option<String>>,
     expected_fingerprint: Option<String>,
     session: Mutex<Option<client::Handle<ClientHandler>>>,
     prev_snapshot: Mutex<Option<PrevSnapshot>>,
@@ -132,8 +132,8 @@ impl SshBackend {
     ) -> Self {
         Self {
             profile,
-            secret,
-            private_key_pem: None,
+            secret: Mutex::new(secret),
+            private_key_pem: Mutex::new(None),
             expected_fingerprint,
             session: Mutex::new(None),
             prev_snapshot: Mutex::new(None),
@@ -148,8 +148,8 @@ impl SshBackend {
     ) -> Self {
         Self {
             profile,
-            secret: passphrase,
-            private_key_pem: Some(private_key_pem),
+            secret: Mutex::new(passphrase),
+            private_key_pem: Mutex::new(Some(private_key_pem)),
             expected_fingerprint,
             session: Mutex::new(None),
             prev_snapshot: Mutex::new(None),
@@ -190,28 +190,32 @@ impl SshBackend {
             let handle = guard
                 .as_ref()
                 .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
-            handle
-                .channel_open_session()
+            tokio::time::timeout(Duration::from_secs(10), handle.channel_open_session())
                 .await
+                .map_err(|_| {
+                    PiDeskError::ConnectionFailed("SSH channel open timed out after 10s".into())
+                })?
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
         };
 
-        channel
-            .exec(true, command)
+        tokio::time::timeout(Duration::from_secs(10), channel.exec(true, command))
             .await
+            .map_err(|_| PiDeskError::ConnectionFailed("SSH exec timed out after 10s".into()))?
             .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
 
         if let Some(bytes) = stdin_data {
-            channel
-                .data(bytes)
+            tokio::time::timeout(Duration::from_secs(10), channel.data(bytes))
                 .await
+                .map_err(|_| {
+                    PiDeskError::ConnectionFailed("SSH stdin write timed out after 10s".into())
+                })?
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
-            let _ = channel.eof().await;
+            let _ = tokio::time::timeout(Duration::from_secs(10), channel.eof()).await;
         }
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut exit_code = 0_i32;
+        let mut exit_code: Option<i32> = None;
 
         let wait_res = tokio::time::timeout(Duration::from_secs(25), async {
             while let Some(msg) = channel.wait().await {
@@ -230,7 +234,7 @@ impl SshBackend {
                             stderr.extend_from_slice(&data);
                         }
                     }
-                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status as i32),
                     _ => {}
                 }
             }
@@ -248,6 +252,10 @@ impl SshBackend {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
         }
+
+        let exit_code = exit_code.ok_or_else(|| {
+            PiDeskError::ConnectionFailed("SSH command ended without exit status".into())
+        })?;
 
         Ok((
             exit_code,
@@ -273,20 +281,22 @@ impl SshBackend {
             let handle = guard
                 .as_ref()
                 .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
-            handle
-                .channel_open_session()
+            tokio::time::timeout(Duration::from_secs(10), handle.channel_open_session())
                 .await
+                .map_err(|_| {
+                    PiDeskError::ConnectionFailed("SSH channel open timed out after 10s".into())
+                })?
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
         };
 
-        channel
-            .exec(true, command)
+        tokio::time::timeout(Duration::from_secs(10), channel.exec(true, command))
             .await
+            .map_err(|_| PiDeskError::ConnectionFailed("SSH exec timed out after 10s".into()))?
             .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut exit_code = 0_i32;
+        let mut exit_code: Option<i32> = None;
 
         let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(msg) = channel.wait().await {
@@ -305,7 +315,7 @@ impl SshBackend {
                             stderr.extend_from_slice(&data);
                         }
                     }
-                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status as i32),
                     _ => {}
                 }
             }
@@ -323,6 +333,10 @@ impl SshBackend {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
         }
+
+        let exit_code = exit_code.ok_or_else(|| {
+            PiDeskError::ConnectionFailed("SSH file transfer ended without exit status".into())
+        })?;
 
         if exit_code != 0 {
             return Err(PiDeskError::CommandFailed {
@@ -490,7 +504,11 @@ impl HostBackend for SshBackend {
     }
 
     async fn connect(&self) -> Result<(), PiDeskError> {
-        let config = Arc::new(client::Config::default());
+        let mut config = client::Config::default();
+        config.keepalive_interval = Some(Duration::from_secs(15));
+        config.keepalive_max = 3;
+        config.inactivity_timeout = Some(Duration::from_secs(60));
+        let config = Arc::new(config);
         let addr = format!("{}:{}", self.profile.hostname, self.profile.port);
 
         let mut hostnames = vec![self.profile.hostname.clone()];
@@ -560,9 +578,12 @@ impl HostBackend for SshBackend {
             _ => Some(HashAlg::Sha256),
         };
 
+        let secret = self.secret.lock().await.take();
+        let private_key_pem = self.private_key_pem.lock().await.take();
+
         let auth_ok = match &self.profile.auth_method {
             AuthMethod::Password => {
-                let pw = self.secret.as_deref().ok_or_else(|| {
+                let pw = secret.as_deref().ok_or_else(|| {
                     PiDeskError::AuthenticationFailed("Password not provided".into())
                 })?;
                 handle
@@ -572,8 +593,8 @@ impl HostBackend for SshBackend {
                     .success()
             }
             AuthMethod::SshKey { key_path, .. } => {
-                if let Some(pem) = self.private_key_pem.as_deref() {
-                    let key = russh::keys::decode_secret_key(pem, self.secret.as_deref())
+                if let Some(pem) = private_key_pem.as_deref() {
+                    let key = russh::keys::decode_secret_key(pem, secret.as_deref())
                         .map_err(|e| PiDeskError::AuthenticationFailed(e.to_string()))?;
                     let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
                     let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
@@ -597,7 +618,7 @@ impl HostBackend for SshBackend {
                     let mut direct_err: Option<String> = None;
                     let mut authed = false;
 
-                    match russh::keys::load_secret_key(&path, self.secret.as_deref()) {
+                    match russh::keys::load_secret_key(&path, secret.as_deref()) {
                         Ok(key) => {
                             let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
                             let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
@@ -643,7 +664,7 @@ impl HostBackend for SshBackend {
                     for candidate in ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"] {
                         let expanded = expand_tilde(candidate);
                         if let Ok(key) =
-                            russh::keys::load_secret_key(&expanded, self.secret.as_deref())
+                            russh::keys::load_secret_key(&expanded, secret.as_deref())
                         {
                             let hash_alg = hash_alg_for_key(key.algorithm(), rsa_hash);
                             let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
@@ -988,11 +1009,11 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let escaped_unit = shell_escape_single(unit.trim());
         let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
             let stdin_payload = format!("{pw}\n");
-            let cmd = format!("sudo -S -p '' systemctl {verb} -- {escaped_unit}");
+            let cmd = format!("LC_ALL=C sudo -S -p '' systemctl {verb} -- {escaped_unit}");
             self.exec_command_with_stdin(&cmd, Some(stdin_payload.as_bytes()))
                 .await?
         } else {
-            let cmd = format!("sudo -n systemctl {verb} -- {escaped_unit}");
+            let cmd = format!("LC_ALL=C sudo -n systemctl {verb} -- {escaped_unit}");
             self.exec_command(&cmd).await?
         };
         if code != 0 {
@@ -1108,7 +1129,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
 
     async fn list_directory(&self, path: &str) -> Result<DirectoryListing, PiDeskError> {
         let trimmed = path.trim();
-        let target_expr = if trimmed.is_empty() || trimmed == "~" {
+        let target_expr = if trimmed.is_empty() || trimmed == "~" || trimmed == "~/" {
             "\"$HOME\"".to_string()
         } else if let Some(rest) = trimmed.strip_prefix("~/") {
             validate_remote_path(rest)?;
@@ -1159,31 +1180,35 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             let handle = guard
                 .as_ref()
                 .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
-            handle
-                .channel_open_session()
+            tokio::time::timeout(Duration::from_secs(10), handle.channel_open_session())
                 .await
+                .map_err(|_| {
+                    PiDeskError::ConnectionFailed("SSH channel open timed out after 10s".into())
+                })?
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
         };
 
         let cmd = format!("cat > {}", shell_escape_single(p));
-        channel
-            .exec(true, cmd)
+        tokio::time::timeout(Duration::from_secs(10), channel.exec(true, cmd))
             .await
+            .map_err(|_| PiDeskError::ConnectionFailed("SSH exec timed out after 10s".into()))?
             .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
 
         for chunk in data.chunks(16_384) {
-            channel
-                .data(chunk)
+            tokio::time::timeout(Duration::from_secs(10), channel.data(chunk))
                 .await
+                .map_err(|_| {
+                    PiDeskError::ConnectionFailed("SSH file write chunk timed out after 10s".into())
+                })?
                 .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
         }
-        channel
-            .eof()
+        tokio::time::timeout(Duration::from_secs(10), channel.eof())
             .await
+            .map_err(|_| PiDeskError::ConnectionFailed("SSH EOF timed out after 10s".into()))?
             .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
 
         let mut stderr = Vec::new();
-        let mut exit_code = 0_i32;
+        let mut exit_code: Option<i32> = None;
         let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
             while let Some(msg) = channel.wait().await {
                 match msg {
@@ -1192,7 +1217,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
                             stderr.extend_from_slice(&data);
                         }
                     }
-                    ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status as i32),
                     ChannelMsg::Eof => {}
                     _ => {}
                 }
@@ -1205,6 +1230,10 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
                 "SSH file write timed out after 30s".into(),
             ));
         }
+
+        let exit_code = exit_code.ok_or_else(|| {
+            PiDeskError::ConnectionFailed("SSH file write ended without exit status".into())
+        })?;
 
         if exit_code != 0 {
             return Err(PiDeskError::CommandFailed {
@@ -1270,13 +1299,13 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let (scode, _sout, sstderr) = if let Some(pw) = sudo_password {
             let stdin_payload = format!("{pw}\n");
             let sudo_cmd = format!(
-                "sudo -S -p '' sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
+                "LC_ALL=C sudo -S -p '' sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
             );
             self.exec_command_with_stdin(&sudo_cmd, Some(stdin_payload.as_bytes()))
                 .await?
         } else {
             let sudo_cmd = format!(
-                "sudo -n sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
+                "LC_ALL=C sudo -n sh -c 'pinctrl set {bcm_gpio} {args} 2>/dev/null || raspi-gpio set {bcm_gpio} {args}'"
             );
             self.exec_command(&sudo_cmd).await?
         };
@@ -1305,15 +1334,16 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         };
         let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
             let stdin_payload = format!("{pw}\n");
-            let cmd = format!("sudo -S -p '' systemctl {target}");
+            let cmd = format!("LC_ALL=C sudo -S -p '' systemctl {target}");
             self.exec_command_with_stdin(&cmd, Some(stdin_payload.as_bytes()))
                 .await?
         } else {
-            let cmd = format!("sudo -n systemctl {target}");
+            let cmd = format!("LC_ALL=C sudo -n systemctl {target}");
             self.exec_command(&cmd).await?
         };
         if code != 0 {
-            if stderr.to_ascii_lowercase().contains("password") {
+            let lower = stderr.to_ascii_lowercase();
+            if lower.contains("password") || lower.contains("sudo:") {
                 return Err(PiDeskError::SudoRequired(target.into()));
             }
             return Err(PiDeskError::CommandFailed {

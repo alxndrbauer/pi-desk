@@ -37,7 +37,7 @@ If you have an Apple Developer ID Application certificate, export it as `.p12` a
 ## 2. Cutting a Release
 
 1. Update the version in `Cargo.toml`, `apps/android/app/build.gradle.kts` (`pideskVersion` and `pideskVersionCode`), `UpdateChecker.swift`, and add release notes under `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` and `de-DE/changelogs/<versionCode>.txt`.
-2. Make sure `CI` is green on `main`.
+2. Make sure `CI` is green on `main` (including `cargo clippy -- -D warnings`, Rust tests, Android unit tests, `lintGithubDebug`, and macOS Swift build).
 3. Create and push an annotated tag:
 
 ```bash

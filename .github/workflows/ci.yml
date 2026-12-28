@@ -20,7 +20,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
-      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   security-audit:
     name: Rust Security Audit
@@ -59,7 +59,7 @@ jobs:
             --out-dir apps/android/app/src/main/java
       - name: Build & Test Android (GitHub & F-Droid flavors)
         working-directory: apps/android
-        run: ./gradlew testGithubDebugUnitTest testFdroidDebugUnitTest assembleGithubDebug assembleFdroidDebug
+        run: ./gradlew testGithubDebugUnitTest testFdroidDebugUnitTest lintGithubDebug assembleGithubDebug assembleFdroidDebug
 
   macos:
     name: macOS FFI & Swift Build

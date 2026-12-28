@@ -125,6 +125,7 @@ object FfiSessionFactory {
 }
 
 class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
+    @Volatile
     private var terminal: FfiTerminalSession? = null
 
     override suspend fun pollMetrics(): SystemMetrics = withContext(Dispatchers.IO) {
@@ -420,8 +421,9 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
     }
 
     override fun disconnect() {
-        runCatching { terminal?.stop() }
+        val currentTerminal = terminal
         terminal = null
+        runCatching { currentTerminal?.stop() }
         runCatching { native.disconnect() }
     }
 }

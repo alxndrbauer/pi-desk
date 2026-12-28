@@ -81,6 +81,7 @@
     <string name="ssh_key_loaded">Key geladen: %1$s</string>
     <string name="ssh_key_placeholder">Private Key einfügen (PEM / OpenSSH)</string>
     <string name="ssh_key_required">Bitte wähle oder füge oben deinen SSH Private Key ein.</string>
+    <string name="ssh_key_too_large">SSH-Key-Datei ist zu groß (max. 64 KiB).</string>
     <string name="sudo_title">Sudo-Passwort erforderlich</string>
     <string name="sudo_prompt">Gib das Sudo-Passwort für diese einmalige Aktion ein.</string>
     <string name="sudo_password_label">Sudo-Passwort</string>

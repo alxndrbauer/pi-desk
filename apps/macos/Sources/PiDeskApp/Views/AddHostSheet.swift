@@ -75,7 +75,7 @@ struct AddHostSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button(L("action.add_host")) {
-                    let parsedPort = UInt16(port) ?? 22
+                    let parsedPort = UInt16(port.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil } ?? 22
                     let auth: FfiAuthMethod = switch authChoice {
                     case .sshAgent:
                         .sshAgent

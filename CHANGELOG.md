@@ -4,6 +4,24 @@ All notable changes to Pi-Desk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Enforce CRLF/newline rejection on `AgentBackend` request paths, hostnames, and bearer tokens
+- Clear in-memory SSH passwords, passphrases, and private keys immediately after authentication
+- Evict oldest entries in `pidesk-agent` rate-limiter state instead of resetting all counters at capacity
+- Enforce `0600` permissions on truncated `pidesk-agent` state files even when pre-existing
+
+### Fixed
+- Add SSH channel open, exec, stdin, and EOF timeouts plus explicit `ExitStatus` checks in `pidesk-core`
+- Enable SSH keepalives and inactivity timeout, `LC_ALL=C` for `sudo` prompts, and `~/` path handling
+- Replace API 33 `InputStream.readNBytes` with a bounded API-26-safe reader and 64 KiB error message on Android
+- Cancel stale Android SSH connect and polling jobs on host switch and run `disconnect()` off the main thread
+- Strip SemVer `+build` metadata before prerelease parsing in `UpdateChecker` and clamp invalid ports to 22
+- Guard macOS polling updates against stale `Task.detached` results after host switches
+- Add `video` and `gpio` group setup, recursive state-dir `chown`, and `raspi-gpio` fallback for `pidesk-agent`
+- Run `cargo clippy -- -D warnings` and Android `lintGithubDebug` in CI
+
 ## [0.1.0-beta.2] - 2026-12-28
 
 ### Added
