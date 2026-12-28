@@ -1,3 +1,4 @@
+import AppKit
 import PiDeskFFI
 import SwiftUI
 
@@ -239,9 +240,18 @@ private struct SidebarBrandHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "cpu.fill")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
+            if let logoUrl = Bundle.module.url(forResource: "PiDeskLogo", withExtension: "png"),
+               let nsImage = NSImage(contentsOf: logoUrl) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                Image(systemName: "cpu.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+            }
             Text("Pi-Desk")
                 .font(.headline.weight(.bold))
             Spacer()

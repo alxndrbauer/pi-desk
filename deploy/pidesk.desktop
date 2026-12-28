@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pi-Desk
+GenericName=Raspberry Pi & Linux Server Manager
+Comment=Native local-first monitoring, Docker, systemd, SSH terminal, SFTP, and GPIO suite
+Exec=pidesk
+Icon=pidesk
+Terminal=false
+Categories=System;Monitor;Network;Utility;
+Keywords=raspberry;pi;ssh;docker;systemd;server;homelab;
+StartupNotify=true

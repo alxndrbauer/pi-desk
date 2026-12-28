@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" fill="none">
+  <defs>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B101B"/>
+      <stop offset="60%" stop-color="#11192A"/>
+      <stop offset="100%" stop-color="#172238"/>
+    </linearGradient>
+    <radialGradient id="glowRose" cx="0.23" cy="0.52" r="0.35">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="0.82" cy="0.22" r="0.4">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iconBg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293E"/>
+      <stop offset="100%" stop-color="#0B101C"/>
+    </linearGradient>
+    <linearGradient id="leafLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="rubyActive" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="rubyGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7F1D3A" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#4C1023" stop-opacity="0.95"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#canvasBg)"/>
+  <rect width="1280" height="640" fill="url(#glowRose)"/>
+  <rect width="1280" height="640" fill="url(#glowBlue)"/>
+
+  <!-- Subtle background grid -->
+  <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+    <path d="M0 160H1280M0 320H1280M0 480H1280M256 0V640M512 0V640M768 0V640M1024 0V640"/>
+  </g>
+
+  <!-- Left: Option 1 Icon Mark (340x340 at x=110, y=150) -->
+  <g transform="translate(110, 150) scale(0.33203125)" filter="url(#cardShadow)">
+    <rect width="1024" height="1024" rx="224" fill="url(#iconBg)" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="8"/>
+    <path d="M498 292 C412 288 348 228 336 138 C422 150 488 206 498 292 Z" fill="url(#leafLight)"/>
+    <path d="M526 292 C536 206 602 150 688 138 C676 228 612 288 526 292 Z" fill="url(#leafLight)"/>
+
+    <rect x="304" y="324" width="118" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <circle cx="392" cy="353" r="19" fill="#FDA4AF"/>
+    <rect x="442" y="324" width="144" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.45" stroke-width="3"/>
+    <rect x="492" y="334" width="84" height="38" rx="19" fill="url(#rubyActive)"/>
+    <rect x="606" y="324" width="118" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <circle cx="636" cy="353" r="19" fill="#FDA4AF"/>
+
+    <circle cx="281" cy="435" r="29" fill="url(#rubyActive)"/>
+    <rect x="330" y="406" width="184" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <rect x="358" y="430" width="128" height="10" rx="5" fill="#9F1239"/>
+    <circle cx="408" cy="435" r="17" fill="#FDA4AF"/>
+    <rect x="534" y="406" width="234" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <rect x="562" y="430" width="178" height="10" rx="5" fill="#9F1239"/>
+    <circle cx="674" cy="435" r="17" fill="#FDA4AF"/>
+
+    <rect x="236" y="488" width="144" height="58" rx="29" fill="url(#rubyActive)"/>
+    <rect x="400" y="488" width="236" height="58" rx="29" fill="url(#rubyActive)"/>
+    <rect x="428" y="512" width="180" height="10" rx="5" fill="#9F1239" fill-opacity="0.65"/>
+    <circle cx="478" cy="517" r="17" fill="#FDA4AF"/>
+    <rect x="656" y="488" width="132" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <circle cx="758" cy="517" r="19" fill="#FDA4AF"/>
+
+    <circle cx="281" cy="599" r="29" fill="url(#rubyActive)"/>
+    <rect x="330" y="570" width="248" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <rect x="358" y="594" width="192" height="10" rx="5" fill="#9F1239"/>
+    <circle cx="426" cy="599" r="17" fill="#FDA4AF"/>
+    <rect x="598" y="570" width="170" height="58" rx="29" fill="url(#rubyActive)"/>
+    <rect x="676" y="580" width="82" height="38" rx="19" fill="#FDA4AF" fill-opacity="0.85"/>
+
+    <rect x="320" y="652" width="184" height="58" rx="29" fill="url(#rubyActive)"/>
+    <rect x="330" y="662" width="86" height="38" rx="19" fill="#FDA4AF" fill-opacity="0.85"/>
+    <rect x="524" y="652" width="180" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <rect x="550" y="676" width="128" height="10" rx="5" fill="#9F1239"/>
+    <circle cx="654" cy="681" r="17" fill="#FDA4AF"/>
+
+    <circle cx="386" cy="763" r="25" fill="url(#rubyActive)"/>
+    <rect x="434" y="734" width="156" height="58" rx="29" fill="url(#rubyGlass)" stroke="#FB7185" stroke-opacity="0.4" stroke-width="3"/>
+    <circle cx="558" cy="763" r="19" fill="#FDA4AF"/>
+    <circle cx="638" cy="763" r="25" fill="url(#rubyActive)"/>
+  </g>
+
+  <!-- Right: Typography & Feature Pills -->
+  <g transform="translate(510, 175)">
+    <rect x="0" y="0" width="268" height="36" rx="18" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.35"/>
+    <text x="134" y="23" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif" font-size="14" font-weight="600" fill="#6EE7B7" letter-spacing="0.06em">OPEN SOURCE · LOCAL-FIRST</text>
+
+    <text x="0" y="122" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif" font-size="88" font-weight="800" fill="#F8FAFC" letter-spacing="-0.03em">Pi-Desk</text>
+
+    <text x="0" y="176" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', sans-serif" font-size="27" font-weight="500" fill="#94A3B8">Native Raspberry Pi &amp; Linux Server Suite</text>
+
+    <!-- Pills -->
+    <g transform="translate(0, 214)">
+      <rect x="0" y="0" width="154" height="40" rx="20" fill="#1E293B" stroke="#334155"/>
+      <text x="77" y="25" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">macOS SwiftUI</text>
+
+      <rect x="168" y="0" width="166" height="40" rx="20" fill="#1E293B" stroke="#334155"/>
+      <text x="251" y="25" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Android Compose</text>
+
+      <rect x="348" y="0" width="128" height="40" rx="20" fill="#1E293B" stroke="#334155"/>
+      <text x="412" y="25" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Rust Core</text>
+
+      <rect x="490" y="0" width="158" height="40" rx="20" fill="#1E293B" stroke="#334155"/>
+      <text x="569" y="25" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Agentless SSH</text>
+    </g>
+
+    <text x="0" y="302" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="20" font-weight="600" fill="#60A5FA">pidesk.alxnd.dev</text>
+  </g>
+</svg>

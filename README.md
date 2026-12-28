@@ -1,4 +1,8 @@
-# Pi-Desk
+<p align="center">
+  <img src="assets/icons/pi-desk-icon.svg" alt="Pi-Desk Logo" width="96" height="96" />
+</p>
+
+<h1 align="center">Pi-Desk</h1>
 
 **Pi-Desk** is an open-source, local-first, cross-platform native management suite for Raspberry Pi and Linux servers — powered by a shared **Rust core** (`pidesk-core`), **UniFFI**, and native UIs for **macOS** (SwiftUI + `MenuBarExtra`) and **Android** (Jetpack Compose Material 3).
 

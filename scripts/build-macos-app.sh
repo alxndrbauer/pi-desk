@@ -26,6 +26,10 @@ if [[ -d "$BUNDLE_PATH" ]]; then
   cp -R "$BUNDLE_PATH" "$RESOURCES_DIR/"
 fi
 
+if [[ -f "$ROOT_DIR/assets/icons/macos/AppIcon.icns" ]]; then
+  cp "$ROOT_DIR/assets/icons/macos/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
+
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -40,6 +44,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
     </array>
     <key>CFBundleExecutable</key>
     <string>PiDeskApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.pidesk.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
