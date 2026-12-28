@@ -1,7 +1,8 @@
 use pidesk_domain::{
     AuthMethod, ConnectionMode, ContainerHealth, ContainerMount, ContainerNetwork, ContainerState,
-    DiskUsage, DockerContainer, DockerContainerDetails, HostProfile, LogLine, NetworkInterfaceStats,
-    PiDeskError, ProcessInfo, SystemdService, ThrottlingStatus,
+    DirectoryListing, DiskUsage, DockerContainer, DockerContainerDetails, FileEntryKind, GpioPin,
+    HostProfile, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo, RemoteFileEntry,
+    SystemdService, ThrottlingStatus,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -1108,6 +1109,228 @@ pub fn parse_journalctl_output(input: &str) -> Vec<LogLine> {
         .collect()
 }
 
+/// Parses tab-delimited GNU `find -printf '%y\t%s\t%TY-%Tm-%TdT%TH:%TM:%TS\t%M\t%u\t%f\n'`
+/// output into a sorted [`DirectoryListing`] (directories first, then case-insensitive name).
+pub fn parse_find_directory_listing(current_path: &str, entries_output: &str) -> DirectoryListing {
+    let base = if current_path.is_empty() {
+        "/"
+    } else if current_path == "/" {
+        "/"
+    } else {
+        current_path.trim_end_matches('/')
+    };
+
+    let mut entries = Vec::new();
+    for line in entries_output.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.splitn(6, '\t').collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let kind = match cols[0].trim() {
+            "d" => FileEntryKind::Directory,
+            "f" => FileEntryKind::File,
+            "l" => FileEntryKind::Symlink,
+            _ => FileEntryKind::Other,
+        };
+        let size_bytes = cols[1].trim().parse::<u64>().unwrap_or(0);
+        let modified_at = cols[2]
+            .split('.')
+            .next()
+            .unwrap_or(cols[2])
+            .trim()
+            .to_string();
+        let permissions = cols[3].trim().to_string();
+        let owner = cols[4].trim().to_string();
+        let name = cols[5].trim().to_string();
+        if name.is_empty() || name == "." || name == ".." {
+            continue;
+        }
+        let path = if base == "/" {
+            format!("/{name}")
+        } else {
+            format!("{base}/{name}")
+        };
+        entries.push(RemoteFileEntry {
+            name,
+            path,
+            kind,
+            size_bytes,
+            permissions,
+            owner,
+            modified_at,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        let a_dir = a.kind == FileEntryKind::Directory;
+        let b_dir = b.kind == FileEntryKind::Directory;
+        b_dir
+            .cmp(&a_dir)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+
+    DirectoryListing {
+        current_path: base.to_string(),
+        entries,
+    }
+}
+
+/// Canonical 40-pin Raspberry Pi physical header layout (pins 1..=40).
+pub fn build_pi_40pin_header() -> Vec<GpioPin> {
+    const LAYOUT: [(u8, Option<u8>, &str, &str); 40] = [
+        (1, None, "3.3V", "PWR"),
+        (2, None, "5V", "PWR"),
+        (3, Some(2), "GPIO2 (SDA1)", "ALT"),
+        (4, None, "5V", "PWR"),
+        (5, Some(3), "GPIO3 (SCL1)", "ALT"),
+        (6, None, "GND", "GND"),
+        (7, Some(4), "GPIO4 (GPCLK0)", "IN"),
+        (8, Some(14), "GPIO14 (TXD)", "ALT"),
+        (9, None, "GND", "GND"),
+        (10, Some(15), "GPIO15 (RXD)", "ALT"),
+        (11, Some(17), "GPIO17", "IN"),
+        (12, Some(18), "GPIO18 (PCM_CLK)", "IN"),
+        (13, Some(27), "GPIO27", "IN"),
+        (14, None, "GND", "GND"),
+        (15, Some(22), "GPIO22", "IN"),
+        (16, Some(23), "GPIO23", "IN"),
+        (17, None, "3.3V", "PWR"),
+        (18, Some(24), "GPIO24", "IN"),
+        (19, Some(10), "GPIO10 (MOSI)", "IN"),
+        (20, None, "GND", "GND"),
+        (21, Some(9), "GPIO9 (MISO)", "IN"),
+        (22, Some(25), "GPIO25", "IN"),
+        (23, Some(11), "GPIO11 (SCLK)", "IN"),
+        (24, Some(8), "GPIO8 (CE0)", "IN"),
+        (25, None, "GND", "GND"),
+        (26, Some(7), "GPIO7 (CE1)", "IN"),
+        (27, Some(0), "ID_SD (GPIO0)", "ALT"),
+        (28, Some(1), "ID_SC (GPIO1)", "ALT"),
+        (29, Some(5), "GPIO5", "IN"),
+        (30, None, "GND", "GND"),
+        (31, Some(6), "GPIO6", "IN"),
+        (32, Some(12), "GPIO12 (PWM0)", "IN"),
+        (33, Some(13), "GPIO13 (PWM1)", "IN"),
+        (34, None, "GND", "GND"),
+        (35, Some(19), "GPIO19 (PCM_FS)", "IN"),
+        (36, Some(16), "GPIO16", "IN"),
+        (37, Some(26), "GPIO26", "IN"),
+        (38, Some(20), "GPIO20 (PCM_DIN)", "IN"),
+        (39, None, "GND", "GND"),
+        (40, Some(21), "GPIO21 (PCM_DOUT)", "IN"),
+    ];
+
+    LAYOUT
+        .iter()
+        .map(|(phys, bcm, name, default_mode)| GpioPin {
+            physical_pin: *phys,
+            bcm_gpio: *bcm,
+            name: (*name).to_string(),
+            mode: (*default_mode).to_string(),
+            level: None,
+            pull: None,
+            controllable: bcm.is_some_and(|b| b >= 2),
+        })
+        .collect()
+}
+
+/// Parses `pinctrl get 0-27` (Pi 5 / Bookworm+) or `raspi-gpio get 0-27` output
+/// and overlays live mode/level/pull onto the 40-pin Raspberry Pi header.
+pub fn parse_pinctrl_output(raw: &str) -> Vec<GpioPin> {
+    let mut pins = build_pi_40pin_header();
+    let mut states: HashMap<u8, (String, Option<bool>, Option<String>)> = HashMap::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        // Format A (pinctrl): "17: op -- pd | hi // GPIO17 = output"
+        if let Some((num_part, rest)) = trimmed.split_once(':') {
+            if let Ok(bcm) = num_part.trim().parse::<u8>() {
+                let left_comment = rest.split("//").next().unwrap_or(rest).trim();
+                let mut tokens = left_comment.split_whitespace();
+                let mode_tok = tokens.next().unwrap_or("");
+                let mode = match mode_tok {
+                    "op" => "OUT",
+                    "ip" => "IN",
+                    "no" => "NONE",
+                    t if t.starts_with('a') => "ALT",
+                    _ => "IN",
+                }
+                .to_string();
+
+                let level = if left_comment.contains("| hi") {
+                    Some(true)
+                } else if left_comment.contains("| lo") {
+                    Some(false)
+                } else {
+                    None
+                };
+
+                let pull = if left_comment.contains(" pu ") || left_comment.contains(" pu|") {
+                    Some("UP".to_string())
+                } else if left_comment.contains(" pd ") || left_comment.contains(" pd|") {
+                    Some("DOWN".to_string())
+                } else if left_comment.contains(" pn ") {
+                    Some("NONE".to_string())
+                } else {
+                    None
+                };
+
+                states.insert(bcm, (mode, level, pull));
+                continue;
+            }
+        }
+
+        // Format B (raspi-gpio): "GPIO 17: level=1 fsel=1 func=OUTPUT pull=DOWN"
+        if let Some(after_gpio) = trimmed.strip_prefix("GPIO ") {
+            if let Some((num_part, rest)) = after_gpio.split_once(':') {
+                if let Ok(bcm) = num_part.trim().parse::<u8>() {
+                    let mut mode = "IN".to_string();
+                    let mut level = None;
+                    let mut pull = None;
+                    for tok in rest.split_whitespace() {
+                        if let Some(v) = tok.strip_prefix("level=") {
+                            level = match v {
+                                "1" => Some(true),
+                                "0" => Some(false),
+                                _ => None,
+                            };
+                        } else if let Some(v) = tok.strip_prefix("func=") {
+                            mode = match v {
+                                "OUTPUT" => "OUT".into(),
+                                "INPUT" => "IN".into(),
+                                _ => "ALT".into(),
+                            };
+                        } else if let Some(v) = tok.strip_prefix("pull=") {
+                            pull = Some(v.to_string());
+                        }
+                    }
+                    states.insert(bcm, (mode, level, pull));
+                }
+            }
+        }
+    }
+
+    for pin in &mut pins {
+        if let Some(bcm) = pin.bcm_gpio {
+            if let Some((mode, level, pull)) = states.get(&bcm) {
+                pin.mode = mode.clone();
+                pin.level = *level;
+                pin.pull = pull.clone();
+            }
+        }
+    }
+
+    pins
+}
+
 /// Parses `docker logs --timestamps` lines into [`LogLine`] entries.
 pub fn parse_docker_log_lines(input: &str, stream: &str) -> Vec<LogLine> {
     input
@@ -1403,5 +1626,42 @@ nginx.service disabled
         assert_eq!(logs[0].timestamp.as_deref(), Some("2026-12-28T14:55:01+0100"));
         assert_eq!(logs[0].stream, "stdout");
         assert_eq!(logs[1].stream, "stderr");
+    }
+
+    #[test]
+    fn parses_find_directory_and_gpio_pinctrl() {
+        let find_out = "\
+f\t2048\t2026-12-28T10:15:30.123456\t-rw-r--r--\tpi\tdocker-compose.yml
+d\t4096\t2026-12-28T09:00:00.000000\tdrwxr-xr-x\tpi\tconfigs
+";
+        let listing = parse_find_directory_listing("/home/pi/", find_out);
+        assert_eq!(listing.current_path, "/home/pi");
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.entries[0].kind, FileEntryKind::Directory);
+        assert_eq!(listing.entries[0].name, "configs");
+        assert_eq!(listing.entries[0].path, "/home/pi/configs");
+        assert_eq!(listing.entries[1].kind, FileEntryKind::File);
+        assert_eq!(listing.entries[1].modified_at, "2026-12-28T10:15:30");
+
+        let pinctrl_raw = "\
+ 2: a0    pu | hi // GPIO2 = SDA1
+17: op -- pd | hi // GPIO17 = output
+27: ip -- pd | lo // GPIO27 = input
+";
+        let pins = parse_pinctrl_output(pinctrl_raw);
+        assert_eq!(pins.len(), 40);
+        let pin11 = pins.iter().find(|p| p.physical_pin == 11).unwrap();
+        assert_eq!(pin11.bcm_gpio, Some(17));
+        assert_eq!(pin11.mode, "OUT");
+        assert_eq!(pin11.level, Some(true));
+        assert_eq!(pin11.pull.as_deref(), Some("DOWN"));
+        assert!(pin11.controllable);
+
+        let raspi_raw = "GPIO 17: level=0 fsel=0 func=INPUT pull=UP\n";
+        let pins2 = parse_pinctrl_output(raspi_raw);
+        let pin11_b = pins2.iter().find(|p| p.physical_pin == 11).unwrap();
+        assert_eq!(pin11_b.mode, "IN");
+        assert_eq!(pin11_b.level, Some(false));
+        assert_eq!(pin11_b.pull.as_deref(), Some("UP"));
     }
 }

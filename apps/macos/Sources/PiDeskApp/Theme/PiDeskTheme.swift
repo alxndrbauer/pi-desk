@@ -194,8 +194,8 @@ struct FloatingTabBar: View {
                                 )
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
                     .background(
                         isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.clear),
                         in: Capsule()

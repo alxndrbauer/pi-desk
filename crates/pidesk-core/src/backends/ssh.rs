@@ -2,16 +2,17 @@ use crate::backend::{HostBackend, TerminalInput, TerminalSessionHandle};
 use crate::parsers::{
     compute_cpu_usage, compute_network_stats, parse_df_bytes, parse_docker_inspect_detail_json,
     parse_docker_inspect_summary, parse_docker_log_lines, parse_docker_ps_json,
-    parse_docker_stats_json, parse_journalctl_output, parse_loadavg, parse_meminfo,
-    parse_proc_net_dev, parse_proc_stat, parse_ps_output, parse_systemctl_units,
-    parse_thermal_millicelsius, parse_vcgencmd_throttled, short_container_id, CpuTimes,
-    NetCounters,
+    parse_docker_stats_json, parse_find_directory_listing, parse_journalctl_output, parse_loadavg,
+    parse_meminfo, parse_pinctrl_output, parse_proc_net_dev, parse_proc_stat, parse_ps_output,
+    parse_systemctl_units, parse_thermal_millicelsius, parse_vcgencmd_throttled,
+    short_container_id, CpuTimes, NetCounters,
 };
 use async_trait::async_trait;
 use pidesk_domain::{
-    AuthMethod, BackendCapabilities, ContainerAction, ContainerHealth, DockerContainer,
-    DockerContainerDetails, HostKeyStatus, HostProfile, LogLine, PiDeskError, ProcessInfo,
-    ProcessSignal, ServiceAction, SystemAction, SystemMetrics, SystemdService,
+    AuthMethod, BackendCapabilities, ContainerAction, ContainerHealth, DirectoryListing,
+    DockerContainer, DockerContainerDetails, GpioPin, GpioPinAction, HostKeyStatus, HostProfile,
+    LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
+    SystemdService,
 };
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
@@ -200,6 +201,54 @@ impl SshBackend {
         }
         Ok(stdout)
     }
+
+    async fn exec_raw_bytes(&self, command: &str, max_bytes: u64) -> Result<Vec<u8>, PiDeskError> {
+        let guard = self.session.lock().await;
+        let handle = guard
+            .as_ref()
+            .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+
+        let mut channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code = 0_i32;
+
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => {
+                    if (stdout.len() + data.len()) as u64 > max_bytes {
+                        let _ = channel.close().await;
+                        return Err(PiDeskError::InvalidInput(format!(
+                            "File exceeds {max_bytes} byte limit"
+                        )));
+                    }
+                    stdout.extend_from_slice(&data);
+                }
+                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                    stderr.extend_from_slice(&data)
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                _ => {}
+            }
+        }
+
+        if exit_code != 0 {
+            return Err(PiDeskError::CommandFailed {
+                exit_code,
+                stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+            });
+        }
+        Ok(stdout)
+    }
 }
 
 fn split_sections(raw: &str) -> std::collections::HashMap<&str, String> {
@@ -323,6 +372,14 @@ fn validate_unit_name(unit: &str) -> Result<(), PiDeskError> {
     Ok(())
 }
 
+fn validate_remote_path(path: &str) -> Result<&str, PiDeskError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(PiDeskError::InvalidInput("Invalid remote path".into()));
+    }
+    Ok(trimmed)
+}
+
 fn shell_escape_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
@@ -335,8 +392,8 @@ impl HostBackend for SshBackend {
             supports_push_alerts: false,
             supports_terminal: true,
             supports_systemd: true,
-            supports_sftp: false,
-            supports_gpio: false,
+            supports_sftp: true,
+            supports_gpio: true,
         }
     }
 
@@ -925,6 +982,175 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             input_tx,
             output_rx,
         })
+    }
+
+    async fn list_directory(&self, path: &str) -> Result<DirectoryListing, PiDeskError> {
+        let trimmed = path.trim();
+        let target_expr = if trimmed.is_empty() || trimmed == "~" {
+            "\"$HOME\"".to_string()
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            format!("\"$HOME/\"{}", shell_escape_single(rest))
+        } else {
+            validate_remote_path(trimmed)?;
+            shell_escape_single(trimmed)
+        };
+        let cmd = format!(
+            "REAL=$(cd {target_expr} 2>/dev/null && pwd -P) || {{ echo 'Cannot open directory' >&2; exit 1; }}\n\
+             echo '===PWD==='\n\
+             printf '%s\\n' \"$REAL\"\n\
+             echo '===ENTRIES==='\n\
+             find \"$REAL\" -maxdepth 1 -mindepth 1 -printf '%y\\t%s\\t%TY-%Tm-%TdT%TH:%TM:%TS\\t%M\\t%u\\t%f\\n' 2>/dev/null || true"
+        );
+        let stdout = self.exec_checked(&cmd).await?;
+        let sections = split_sections(&stdout);
+        let current_path = sections
+            .get("PWD")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("/");
+        let entries_raw = sections.get("ENTRIES").map(String::as_str).unwrap_or("");
+        Ok(parse_find_directory_listing(current_path, entries_raw))
+    }
+
+    async fn read_file_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, PiDeskError> {
+        let p = validate_remote_path(path)?;
+        let escaped = shell_escape_single(p);
+        let size_out = self
+            .exec_checked(&format!("stat -c%s {escaped}"))
+            .await?;
+        if let Ok(sz) = size_out.trim().parse::<u64>() {
+            if sz > max_bytes {
+                return Err(PiDeskError::InvalidInput(format!(
+                    "File is {sz} bytes (limit {max_bytes} bytes)"
+                )));
+            }
+        }
+        self.exec_raw_bytes(&format!("cat {escaped}"), max_bytes)
+            .await
+    }
+
+    async fn write_file_bytes(&self, path: &str, data: &[u8]) -> Result<(), PiDeskError> {
+        let p = validate_remote_path(path)?;
+        let mut channel = {
+            let guard = self.session.lock().await;
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+            handle
+                .channel_open_session()
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?
+        };
+
+        let cmd = format!("cat > {}", shell_escape_single(p));
+        channel
+            .exec(true, cmd)
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        for chunk in data.chunks(16_384) {
+            channel
+                .data(chunk)
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+        }
+        channel
+            .eof()
+            .await
+            .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+
+        let mut stderr = Vec::new();
+        let mut exit_code = 0_i32;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                    stderr.extend_from_slice(&data)
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
+                ChannelMsg::Eof => {}
+                _ => {}
+            }
+        }
+
+        if exit_code != 0 {
+            return Err(PiDeskError::CommandFailed {
+                exit_code,
+                stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn create_directory(&self, path: &str) -> Result<(), PiDeskError> {
+        let p = validate_remote_path(path)?;
+        self.exec_checked(&format!("mkdir -p {}", shell_escape_single(p)))
+            .await?;
+        Ok(())
+    }
+
+    async fn delete_path(&self, path: &str) -> Result<(), PiDeskError> {
+        let p = validate_remote_path(path)?;
+        if matches!(p, "/" | "." | ".." | "~") {
+            return Err(PiDeskError::InvalidInput(
+                "Refusing to delete protected root or relative path".into(),
+            ));
+        }
+        self.exec_checked(&format!("rm -rf {}", shell_escape_single(p)))
+            .await?;
+        Ok(())
+    }
+
+    async fn list_gpio_pins(&self) -> Result<Vec<GpioPin>, PiDeskError> {
+        let out = self
+            .exec_checked("pinctrl get 0-27 2>/dev/null || raspi-gpio get 0-27 2>/dev/null || true")
+            .await?;
+        Ok(parse_pinctrl_output(&out))
+    }
+
+    async fn set_gpio_pin(
+        &self,
+        bcm_gpio: u8,
+        action: GpioPinAction,
+        sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        if bcm_gpio > 27 {
+            return Err(PiDeskError::InvalidInput(format!(
+                "BCM GPIO {bcm_gpio} out of range (0..=27)"
+            )));
+        }
+        let args = match action {
+            GpioPinAction::SetHigh => "op dh",
+            GpioPinAction::SetLow => "op dl",
+            GpioPinAction::SetInput => "ip",
+            GpioPinAction::SetOutput => "op",
+        };
+        let direct_cmd = format!("pinctrl set {bcm_gpio} {args}");
+        let (code, _out, stderr) = self.exec_command(&direct_cmd).await?;
+        if code == 0 {
+            return Ok(());
+        }
+
+        let sudo_cmd = if let Some(pw) = sudo_password {
+            format!(
+                "printf '%s\\n' {} | sudo -S pinctrl set {bcm_gpio} {args}",
+                shell_escape_single(pw)
+            )
+        } else {
+            format!("sudo -n pinctrl set {bcm_gpio} {args}")
+        };
+        let (scode, _sout, sstderr) = self.exec_command(&sudo_cmd).await?;
+        if scode != 0 {
+            let lower = format!("{stderr} {sstderr}").to_ascii_lowercase();
+            if lower.contains("password") || lower.contains("sudo:") || lower.contains("permission")
+            {
+                return Err(PiDeskError::SudoRequired(format!("GPIO {bcm_gpio}")));
+            }
+            return Err(PiDeskError::CommandFailed {
+                exit_code: scode,
+                stderr: sstderr.trim().to_string(),
+            });
+        }
+        Ok(())
     }
 
     async fn system_action(

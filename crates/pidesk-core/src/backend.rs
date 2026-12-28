@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use pidesk_domain::{
-    BackendCapabilities, ContainerAction, DockerContainer, DockerContainerDetails, LogLine,
-    PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
-    SystemdService,
+    BackendCapabilities, ContainerAction, DirectoryListing, DockerContainer, DockerContainerDetails,
+    GpioPin, GpioPinAction, LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction,
+    SystemAction, SystemMetrics, SystemdService,
 };
 use tokio::sync::mpsc;
 
@@ -65,6 +65,25 @@ pub trait HostBackend: Send + Sync {
     async fn fetch_service_logs(&self, unit: &str, tail: u32) -> Result<Vec<LogLine>, PiDeskError>;
 
     async fn open_terminal(&self, cols: u32, rows: u32) -> Result<TerminalSessionHandle, PiDeskError>;
+
+    async fn list_directory(&self, path: &str) -> Result<DirectoryListing, PiDeskError>;
+
+    async fn read_file_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, PiDeskError>;
+
+    async fn write_file_bytes(&self, path: &str, data: &[u8]) -> Result<(), PiDeskError>;
+
+    async fn create_directory(&self, path: &str) -> Result<(), PiDeskError>;
+
+    async fn delete_path(&self, path: &str) -> Result<(), PiDeskError>;
+
+    async fn list_gpio_pins(&self) -> Result<Vec<GpioPin>, PiDeskError>;
+
+    async fn set_gpio_pin(
+        &self,
+        bcm_gpio: u8,
+        action: GpioPinAction,
+        sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError>;
 
     async fn system_action(
         &self,

@@ -284,6 +284,67 @@ pub enum ServiceAction {
     Disable,
 }
 
+/// Kind of a remote filesystem entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileEntryKind {
+    Directory,
+    File,
+    Symlink,
+    Other,
+}
+
+/// Metadata for a remote file or directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteFileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileEntryKind,
+    pub size_bytes: u64,
+    pub permissions: String,
+    pub owner: String,
+    pub modified_at: String,
+}
+
+/// Directory listing for a remote path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryListing {
+    pub current_path: String,
+    pub entries: Vec<RemoteFileEntry>,
+}
+
+/// Single pin on the 40-pin Raspberry Pi GPIO header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpioPin {
+    pub physical_pin: u8,
+    pub bcm_gpio: Option<u8>,
+    pub name: String,
+    pub mode: String,
+    pub level: Option<bool>,
+    pub pull: Option<String>,
+    pub controllable: bool,
+}
+
+/// Control action for a BCM GPIO pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GpioPinAction {
+    SetHigh,
+    SetLow,
+    SetInput,
+    SetOutput,
+}
+
+/// Threshold alert event emitted by Pi-Agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlertEvent {
+    pub id: String,
+    pub severity: String,
+    pub metric: String,
+    pub message: String,
+    pub value: f64,
+    pub threshold: f64,
+    pub timestamp_unix_ms: u64,
+}
+
 /// Single log line from a container or service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogLine {

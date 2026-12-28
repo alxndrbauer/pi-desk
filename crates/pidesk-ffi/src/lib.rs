@@ -4,9 +4,10 @@ use pidesk_core::parsers::{parse_ssh_config, resolve_ssh_config_for_target};
 use pidesk_core::{HostBackend, RollingMetricsBuffer, TerminalInput};
 use pidesk_domain::{
     AuthMethod, BackendCapabilities, ConnectionMode, ContainerAction, ContainerHealth,
-    ContainerMount, ContainerNetwork, ContainerState, DiscoveredHost, DiskUsage, DockerContainer,
-    DockerContainerDetails, HostProfile, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo,
-    ProcessSignal, ServiceAction, SystemAction, SystemMetrics, SystemdService, ThrottlingStatus,
+    ContainerMount, ContainerNetwork, ContainerState, DirectoryListing, DiscoveredHost, DiskUsage,
+    DockerContainer, DockerContainerDetails, FileEntryKind, GpioPin, GpioPinAction, HostProfile,
+    LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, RemoteFileEntry,
+    ServiceAction, SystemAction, SystemMetrics, SystemdService, ThrottlingStatus,
 };
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
@@ -840,6 +841,152 @@ impl PiDeskSession {
             output_rx: Mutex::new(Some(handle.output_rx)),
         }))
     }
+
+    pub fn list_directory(&self, path: String) -> Result<FfiDirectoryListing, FfiError> {
+        let listing = self
+            .rt
+            .block_on(self.backend.list_directory(&path))
+            .map_err(FfiError::from)?;
+        Ok(listing.into())
+    }
+
+    pub fn read_file_bytes(&self, path: String, max_bytes: u64) -> Result<Vec<u8>, FfiError> {
+        self.rt
+            .block_on(self.backend.read_file_bytes(&path, max_bytes))
+            .map_err(FfiError::from)
+    }
+
+    pub fn write_file_bytes(&self, path: String, data: Vec<u8>) -> Result<(), FfiError> {
+        self.rt
+            .block_on(self.backend.write_file_bytes(&path, &data))
+            .map_err(FfiError::from)
+    }
+
+    pub fn create_directory(&self, path: String) -> Result<(), FfiError> {
+        self.rt
+            .block_on(self.backend.create_directory(&path))
+            .map_err(FfiError::from)
+    }
+
+    pub fn delete_path(&self, path: String) -> Result<(), FfiError> {
+        self.rt
+            .block_on(self.backend.delete_path(&path))
+            .map_err(FfiError::from)
+    }
+
+    pub fn list_gpio_pins(&self) -> Result<Vec<FfiGpioPin>, FfiError> {
+        let pins = self
+            .rt
+            .block_on(self.backend.list_gpio_pins())
+            .map_err(FfiError::from)?;
+        Ok(pins.into_iter().map(Into::into).collect())
+    }
+
+    pub fn set_gpio_pin(
+        &self,
+        bcm_gpio: u8,
+        action: FfiGpioPinAction,
+        sudo_password: Option<String>,
+    ) -> Result<(), FfiError> {
+        let act = match action {
+            FfiGpioPinAction::SetHigh => GpioPinAction::SetHigh,
+            FfiGpioPinAction::SetLow => GpioPinAction::SetLow,
+            FfiGpioPinAction::SetInput => GpioPinAction::SetInput,
+            FfiGpioPinAction::SetOutput => GpioPinAction::SetOutput,
+        };
+        self.rt
+            .block_on(
+                self.backend
+                    .set_gpio_pin(bcm_gpio, act, sudo_password.as_deref()),
+            )
+            .map_err(FfiError::from)
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiFileEntryKind {
+    Directory,
+    File,
+    Symlink,
+    Other,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiRemoteFileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FfiFileEntryKind,
+    pub size_bytes: u64,
+    pub permissions: String,
+    pub owner: String,
+    pub modified_at: String,
+}
+
+impl From<RemoteFileEntry> for FfiRemoteFileEntry {
+    fn from(e: RemoteFileEntry) -> Self {
+        Self {
+            name: e.name,
+            path: e.path,
+            kind: match e.kind {
+                FileEntryKind::Directory => FfiFileEntryKind::Directory,
+                FileEntryKind::File => FfiFileEntryKind::File,
+                FileEntryKind::Symlink => FfiFileEntryKind::Symlink,
+                FileEntryKind::Other => FfiFileEntryKind::Other,
+            },
+            size_bytes: e.size_bytes,
+            permissions: e.permissions,
+            owner: e.owner,
+            modified_at: e.modified_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDirectoryListing {
+    pub current_path: String,
+    pub entries: Vec<FfiRemoteFileEntry>,
+}
+
+impl From<DirectoryListing> for FfiDirectoryListing {
+    fn from(d: DirectoryListing) -> Self {
+        Self {
+            current_path: d.current_path,
+            entries: d.entries.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiGpioPin {
+    pub physical_pin: u8,
+    pub bcm_gpio: Option<u8>,
+    pub name: String,
+    pub mode: String,
+    pub level: Option<bool>,
+    pub pull: Option<String>,
+    pub controllable: bool,
+}
+
+impl From<GpioPin> for FfiGpioPin {
+    fn from(p: GpioPin) -> Self {
+        Self {
+            physical_pin: p.physical_pin,
+            bcm_gpio: p.bcm_gpio,
+            name: p.name,
+            mode: p.mode,
+            level: p.level,
+            pull: p.pull,
+            controllable: p.controllable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiGpioPinAction {
+    SetHigh,
+    SetLow,
+    SetInput,
+    SetOutput,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

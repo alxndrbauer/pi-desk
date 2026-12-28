@@ -5,12 +5,17 @@ import dev.pidesk.app.model.ContainerHealth
 import dev.pidesk.app.model.ContainerMount
 import dev.pidesk.app.model.ContainerNetwork
 import dev.pidesk.app.model.ContainerState
+import dev.pidesk.app.model.DirectoryListing
 import dev.pidesk.app.model.DiskUsage
 import dev.pidesk.app.model.DockerContainer
 import dev.pidesk.app.model.DockerContainerDetails
+import dev.pidesk.app.model.FileEntryKind
+import dev.pidesk.app.model.GpioPin
+import dev.pidesk.app.model.GpioPinAction
 import dev.pidesk.app.model.LogLine
 import dev.pidesk.app.model.NetworkInterfaceStats
 import dev.pidesk.app.model.ProcessInfo
+import dev.pidesk.app.model.RemoteFileEntry
 import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
@@ -42,6 +47,13 @@ interface HostSession {
     suspend fun serviceAction(unit: String, action: ServiceAction)
     suspend fun fetchServiceLogs(unit: String, tail: Int = 200): List<LogLine>
     suspend fun runTerminalCommand(command: String): String
+    suspend fun listDirectory(path: String): DirectoryListing
+    suspend fun readFileText(path: String): String
+    suspend fun writeFileText(path: String, content: String)
+    suspend fun createDirectory(path: String)
+    suspend fun deletePath(path: String)
+    suspend fun listGpioPins(): List<GpioPin>
+    suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction)
     suspend fun reboot()
 }
 
@@ -342,6 +354,117 @@ class DemoHostSession(private val hostname: String) : HostSession {
             "docker ps" -> "CONTAINER ID   IMAGE                                      STATUS\na1b2c3d4e5f6   ghcr.io/home-assistant/home-assistant    Up 6 days (healthy)"
             "systemctl", "systemctl --failed" -> "0 loaded units listed."
             else -> "bash: $trimmed: simulated command executed"
+        }
+    }
+
+    private val demoDirs = mutableListOf("/home/pi", "/home/pi/docker", "/home/pi/scripts")
+    private val demoFiles = mutableMapOf(
+        "/home/pi/README.md" to "# Raspberry Pi 5 Homelab\n\nManaged via Pi-Desk.\n",
+        "/home/pi/docker/docker-compose.yml" to "services:\n  homeassistant:\n    image: ghcr.io/home-assistant/home-assistant:stable\n    restart: unless-stopped\n",
+        "/home/pi/scripts/backup.sh" to "#!/usr/bin/env bash\nset -euo pipefail\necho \"Backup complete\"\n"
+    )
+
+    override suspend fun listDirectory(path: String): DirectoryListing {
+        val current = if (path.isBlank() || path.trim() == "~") "/home/pi" else path.trim().trimEnd('/').ifEmpty { "/" }
+        val prefix = if (current == "/") "/" else "$current/"
+        val entries = mutableListOf<RemoteFileEntry>()
+
+        demoDirs.forEach { d ->
+            if (d.startsWith(prefix)) {
+                val rest = d.removePrefix(prefix)
+                if (rest.isNotEmpty() && !rest.contains('/')) {
+                    entries += RemoteFileEntry(rest, d, FileEntryKind.DIRECTORY, 4096L, "drwxr-xr-x", "pi", "2026-12-28T12:00:00")
+                }
+            }
+        }
+        demoFiles.forEach { (p, txt) ->
+            if (p.startsWith(prefix)) {
+                val rest = p.removePrefix(prefix)
+                if (rest.isNotEmpty() && !rest.contains('/')) {
+                    entries += RemoteFileEntry(rest, p, FileEntryKind.FILE, txt.toByteArray().size.toLong(), "-rw-r--r--", "pi", "2026-12-28T14:30:00")
+                }
+            }
+        }
+        entries.sortWith(compareByDescending<RemoteFileEntry> { it.kind == FileEntryKind.DIRECTORY }.thenBy { it.name.lowercase() })
+        return DirectoryListing(current, entries)
+    }
+
+    override suspend fun readFileText(path: String): String {
+        return demoFiles[path] ?: error("File not found: $path")
+    }
+
+    override suspend fun writeFileText(path: String, content: String) {
+        demoFiles[path] = content
+    }
+
+    override suspend fun createDirectory(path: String) {
+        val clean = path.trim().trimEnd('/')
+        if (!demoDirs.contains(clean)) demoDirs += clean
+    }
+
+    override suspend fun deletePath(path: String) {
+        val clean = path.trim().trimEnd('/')
+        if (clean.isEmpty() || clean == "/" || clean == "/home/pi") return
+        demoFiles.remove(clean)
+        demoDirs.removeAll { it == clean || it.startsWith("$clean/") }
+        demoFiles.keys.removeAll { it.startsWith("$clean/") }
+    }
+
+    private val demoGpio = mutableListOf(
+        GpioPin(1, null, "3.3V", "PWR", null, null, false),
+        GpioPin(2, null, "5V", "PWR", null, null, false),
+        GpioPin(3, 2, "GPIO2 (SDA1)", "ALT", true, "UP", true),
+        GpioPin(4, null, "5V", "PWR", null, null, false),
+        GpioPin(5, 3, "GPIO3 (SCL1)", "ALT", true, "UP", true),
+        GpioPin(6, null, "GND", "GND", null, null, false),
+        GpioPin(7, 4, "GPIO4", "IN", false, "DOWN", true),
+        GpioPin(8, 14, "GPIO14 (TXD)", "ALT", true, "NONE", true),
+        GpioPin(9, null, "GND", "GND", null, null, false),
+        GpioPin(10, 15, "GPIO15 (RXD)", "ALT", true, "UP", true),
+        GpioPin(11, 17, "GPIO17", "OUT", true, "DOWN", true),
+        GpioPin(12, 18, "GPIO18", "IN", false, "DOWN", true),
+        GpioPin(13, 27, "GPIO27", "OUT", false, "DOWN", true),
+        GpioPin(14, null, "GND", "GND", null, null, false),
+        GpioPin(15, 22, "GPIO22", "OUT", true, "NONE", true),
+        GpioPin(16, 23, "GPIO23", "IN", false, "DOWN", true),
+        GpioPin(17, null, "3.3V", "PWR", null, null, false),
+        GpioPin(18, 24, "GPIO24", "IN", false, "DOWN", true),
+        GpioPin(19, 10, "GPIO10 (MOSI)", "IN", false, "DOWN", true),
+        GpioPin(20, null, "GND", "GND", null, null, false),
+        GpioPin(21, 9, "GPIO9 (MISO)", "IN", false, "DOWN", true),
+        GpioPin(22, 25, "GPIO25", "IN", false, "DOWN", true),
+        GpioPin(23, 11, "GPIO11 (SCLK)", "IN", false, "DOWN", true),
+        GpioPin(24, 8, "GPIO8 (CE0)", "IN", false, "UP", true),
+        GpioPin(25, null, "GND", "GND", null, null, false),
+        GpioPin(26, 7, "GPIO7 (CE1)", "IN", false, "UP", true),
+        GpioPin(27, 0, "ID_SD (GPIO0)", "ALT", true, "UP", false),
+        GpioPin(28, 1, "ID_SC (GPIO1)", "ALT", true, "UP", false),
+        GpioPin(29, 5, "GPIO5", "IN", false, "UP", true),
+        GpioPin(30, null, "GND", "GND", null, null, false),
+        GpioPin(31, 6, "GPIO6", "IN", false, "UP", true),
+        GpioPin(32, 12, "GPIO12", "IN", false, "DOWN", true),
+        GpioPin(33, 13, "GPIO13", "IN", false, "DOWN", true),
+        GpioPin(34, null, "GND", "GND", null, null, false),
+        GpioPin(35, 19, "GPIO19", "IN", false, "DOWN", true),
+        GpioPin(36, 16, "GPIO16", "IN", false, "DOWN", true),
+        GpioPin(37, 26, "GPIO26", "IN", false, "DOWN", true),
+        GpioPin(38, 20, "GPIO20", "IN", false, "DOWN", true),
+        GpioPin(39, null, "GND", "GND", null, null, false),
+        GpioPin(40, 21, "GPIO21", "IN", false, "DOWN", true)
+    )
+
+    override suspend fun listGpioPins(): List<GpioPin> = demoGpio.toList()
+
+    override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction) {
+        val idx = demoGpio.indexOfFirst { it.bcmGpio == bcmGpio }
+        if (idx >= 0) {
+            val p = demoGpio[idx]
+            demoGpio[idx] = when (action) {
+                GpioPinAction.SET_HIGH -> p.copy(mode = "OUT", level = true)
+                GpioPinAction.SET_LOW -> p.copy(mode = "OUT", level = false)
+                GpioPinAction.SET_INPUT -> p.copy(mode = "IN")
+                GpioPinAction.SET_OUTPUT -> p.copy(mode = "OUT")
+            }
         }
     }
 }

@@ -17,8 +17,11 @@ import dev.pidesk.app.model.DiscoveredHost
 import dev.pidesk.app.model.DockerContainer
 import dev.pidesk.app.model.DockerContainerDetails
 import dev.pidesk.app.model.HostProfile
+import dev.pidesk.app.model.GpioPin
+import dev.pidesk.app.model.GpioPinAction
 import dev.pidesk.app.model.LogLine
 import dev.pidesk.app.model.ProcessInfo
+import dev.pidesk.app.model.RemoteFileEntry
 import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
@@ -32,7 +35,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-enum class NavTab { OVERVIEW, PROCESSES, DOCKER, SERVICES, TERMINAL }
+enum class NavTab { OVERVIEW, PROCESSES, DOCKER, SERVICES, TOOLS }
+enum class ToolsSubTab { TERMINAL, FILES, GPIO }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 data class PiDeskUiState(
@@ -59,6 +63,12 @@ data class PiDeskUiState(
     val selectedServiceUnit: String? = null,
     val serviceLogs: List<LogLine> = emptyList(),
     val terminalLines: List<String> = emptyList(),
+    val toolsSubTab: ToolsSubTab = ToolsSubTab.TERMINAL,
+    val currentRemotePath: String = "~",
+    val fileEntries: List<RemoteFileEntry> = emptyList(),
+    val selectedFileEntry: RemoteFileEntry? = null,
+    val selectedFileText: String? = null,
+    val gpioPins: List<GpioPin> = emptyList(),
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -259,6 +269,104 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(terminalLines = emptyList()) }
     }
 
+    fun selectToolsSubTab(sub: ToolsSubTab) {
+        _uiState.update { it.copy(toolsSubTab = sub) }
+        when (sub) {
+            ToolsSubTab.FILES -> if (_uiState.value.fileEntries.isEmpty()) loadDirectory(_uiState.value.currentRemotePath)
+            ToolsSubTab.GPIO -> if (_uiState.value.gpioPins.isEmpty()) refreshGpio()
+            ToolsSubTab.TERMINAL -> Unit
+        }
+    }
+
+    fun loadDirectory(path: String) {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.listDirectory(path) }
+                .onSuccess { listing ->
+                    _uiState.update { it.copy(currentRemotePath = listing.currentPath, fileEntries = listing.entries) }
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun navigateUpDirectory() {
+        val cur = _uiState.value.currentRemotePath.trimEnd('/')
+        val parent = cur.substringBeforeLast('/', "").ifEmpty { "/" }
+        loadDirectory(parent)
+    }
+
+    fun openFilePreview(entry: RemoteFileEntry?) {
+        if (entry == null) {
+            _uiState.update { it.copy(selectedFileEntry = null, selectedFileText = null) }
+            return
+        }
+        val current = session ?: return
+        _uiState.update { it.copy(selectedFileEntry = entry, selectedFileText = null) }
+        viewModelScope.launch {
+            runCatching { current.readFileText(entry.path) }
+                .onSuccess { txt -> _uiState.update { it.copy(selectedFileText = txt) } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun saveFileText(content: String) {
+        val current = session ?: return
+        val entry = _uiState.value.selectedFileEntry ?: return
+        viewModelScope.launch {
+            runCatching { current.writeFileText(entry.path, content) }
+                .onSuccess {
+                    _uiState.update { it.copy(selectedFileText = content) }
+                    loadDirectory(_uiState.value.currentRemotePath)
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun createFolder(name: String) {
+        val current = session ?: return
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val base = _uiState.value.currentRemotePath
+        val dest = if (base == "/") "/$clean" else "$base/$clean"
+        viewModelScope.launch {
+            runCatching { current.createDirectory(dest) }
+                .onSuccess { loadDirectory(base) }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun deleteRemoteEntry(entry: RemoteFileEntry) {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.deletePath(entry.path) }
+                .onSuccess {
+                    if (_uiState.value.selectedFileEntry?.path == entry.path) {
+                        _uiState.update { it.copy(selectedFileEntry = null, selectedFileText = null) }
+                    }
+                    loadDirectory(_uiState.value.currentRemotePath)
+                }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun refreshGpio() {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.listGpioPins() }
+                .onSuccess { pins -> _uiState.update { it.copy(gpioPins = pins) } }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
+    fun performGpioAction(bcmGpio: Int, action: GpioPinAction) {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.setGpioPin(bcmGpio, action) }
+                .onSuccess { refreshGpio() }
+                .onFailure { e -> _uiState.update { it.copy(errorMessage = e.message) } }
+        }
+    }
+
     fun rebootHost() {
         val current = session ?: return
         viewModelScope.launch {
@@ -277,6 +385,11 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 services = emptyList(),
                 selectedServiceUnit = null,
                 serviceLogs = emptyList(),
+                currentRemotePath = "~",
+                fileEntries = emptyList(),
+                selectedFileEntry = null,
+                selectedFileText = null,
+                gpioPins = emptyList(),
                 terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
             )
         }

@@ -165,3 +165,32 @@ data class SystemdService(
     val description: String,
     val enabledState: String?
 )
+
+enum class FileEntryKind { DIRECTORY, FILE, SYMLINK, OTHER }
+
+data class RemoteFileEntry(
+    val name: String,
+    val path: String,
+    val kind: FileEntryKind,
+    val sizeBytes: Long,
+    val permissions: String,
+    val owner: String,
+    val modifiedAt: String
+)
+
+data class DirectoryListing(
+    val currentPath: String,
+    val entries: List<RemoteFileEntry>
+)
+
+enum class GpioPinAction { SET_HIGH, SET_LOW, SET_INPUT, SET_OUTPUT }
+
+data class GpioPin(
+    val physicalPin: Int,
+    val bcmGpio: Int?,
+    val name: String,
+    val mode: String,
+    val level: Boolean?,
+    val pull: String?,
+    val controllable: Boolean
+)

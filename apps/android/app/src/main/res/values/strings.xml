@@ -5,6 +5,9 @@
     <string name="tab_docker">Docker</string>
     <string name="tab_services">Services</string>
     <string name="tab_terminal">Terminal</string>
+    <string name="tab_tools">Tools</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_gpio">GPIO</string>
     <string name="action_add_host">Add Host</string>
     <string name="action_reboot">Reboot</string>
     <string name="action_kill">Kill</string>
@@ -31,7 +34,7 @@
     <string name="search_processes">Filter processes…</string>
     <string name="search_logs">Filter logs…</string>
     <string name="discovered_lan">LAN Discovered (mDNS)</string>
-    <string name="planned_v2">Planned (v2+): SFTP · GPIO · Pi-Agent · QR Export</string>
+    <string name="planned_v2">Planned (v2+): Pi-Agent · QR Export</string>
     <string name="docker_all_containers">All Containers</string>
     <string name="docker_search">Filter containers…</string>
     <string name="docker_live">Live</string>
@@ -59,4 +62,8 @@
     <string name="terminal_placeholder">Enter command…</string>
     <string name="terminal_clear">Clear</string>
     <string name="terminal_send">Send</string>
+    <string name="files_new_folder">New Folder</string>
+    <string name="files_save">Save</string>
+    <string name="files_empty">Directory is empty</string>
+    <string name="gpio_title">40-Pin GPIO Header</string>
 </resources>

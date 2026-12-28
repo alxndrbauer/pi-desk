@@ -31,8 +31,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -178,10 +180,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     label = { Text(stringResource(R.string.tab_services), maxLines = 1) }
                 )
                 NavigationBarItem(
-                    selected = state.activeTab == NavTab.TERMINAL,
-                    onClick = { vm.selectTab(NavTab.TERMINAL) },
+                    selected = state.activeTab == NavTab.TOOLS,
+                    onClick = { vm.selectTab(NavTab.TOOLS) },
                     icon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_terminal), maxLines = 1) }
+                    label = { Text(stringResource(R.string.tab_tools), maxLines = 1) }
                 )
             }
         }
@@ -243,12 +245,53 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     onAction = vm::performServiceAction,
                     onSelectLogs = vm::selectServiceLogs
                 )
-                NavTab.TERMINAL -> TerminalScreen(
-                    hostname = state.selectedHost?.hostname ?: "pi",
-                    lines = state.terminalLines,
-                    onSendCommand = vm::sendTerminalCommand,
-                    onClear = vm::clearTerminal
-                )
+                NavTab.TOOLS -> Column {
+                    PrimaryTabRow(
+                        selectedTabIndex = state.toolsSubTab.ordinal,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        Tab(
+                            selected = state.toolsSubTab == ToolsSubTab.TERMINAL,
+                            onClick = { vm.selectToolsSubTab(ToolsSubTab.TERMINAL) },
+                            text = { Text(stringResource(R.string.tab_terminal)) }
+                        )
+                        Tab(
+                            selected = state.toolsSubTab == ToolsSubTab.FILES,
+                            onClick = { vm.selectToolsSubTab(ToolsSubTab.FILES) },
+                            text = { Text(stringResource(R.string.tab_files)) }
+                        )
+                        Tab(
+                            selected = state.toolsSubTab == ToolsSubTab.GPIO,
+                            onClick = { vm.selectToolsSubTab(ToolsSubTab.GPIO) },
+                            text = { Text(stringResource(R.string.tab_gpio)) }
+                        )
+                    }
+                    when (state.toolsSubTab) {
+                        ToolsSubTab.TERMINAL -> TerminalScreen(
+                            hostname = state.selectedHost?.hostname ?: "pi",
+                            lines = state.terminalLines,
+                            onSendCommand = vm::sendTerminalCommand,
+                            onClear = vm::clearTerminal
+                        )
+                        ToolsSubTab.FILES -> FilesScreen(
+                            currentPath = state.currentRemotePath,
+                            entries = state.fileEntries,
+                            selectedFile = state.selectedFileEntry,
+                            selectedFileText = state.selectedFileText,
+                            onLoadDirectory = vm::loadDirectory,
+                            onNavigateUp = vm::navigateUpDirectory,
+                            onOpenFile = vm::openFilePreview,
+                            onSaveFile = vm::saveFileText,
+                            onCreateFolder = vm::createFolder,
+                            onDeleteEntry = vm::deleteRemoteEntry
+                        )
+                        ToolsSubTab.GPIO -> GpioScreen(
+                            pins = state.gpioPins,
+                            onRefresh = vm::refreshGpio,
+                            onAction = vm::performGpioAction
+                        )
+                    }
+                }
             }
         }
     }

@@ -37,6 +37,8 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     case processes
     case docker
     case services
+    case files
+    case gpio
     case terminal
 
     var id: String { rawValue }
@@ -47,6 +49,8 @@ enum DashboardSection: String, CaseIterable, Identifiable {
         case .processes: return L("tab.processes")
         case .docker: return L("tab.docker")
         case .services: return L("tab.services")
+        case .files: return L("tab.files")
+        case .gpio: return L("tab.gpio")
         case .terminal: return L("tab.terminal")
         }
     }
@@ -57,6 +61,8 @@ enum DashboardSection: String, CaseIterable, Identifiable {
         case .processes: return "list.bullet.rectangle"
         case .docker: return "shippingbox"
         case .services: return "gearshape.2"
+        case .files: return "folder"
+        case .gpio: return "cpu"
         case .terminal: return "terminal"
         }
     }
@@ -65,11 +71,13 @@ enum DashboardSection: String, CaseIterable, Identifiable {
 enum PendingSudoRequest: Identifiable {
     case system(FfiSystemAction)
     case service(unit: String, action: FfiServiceAction)
+    case gpio(bcmGpio: UInt8, action: FfiGpioPinAction)
 
     var id: String {
         switch self {
         case let .system(act): return "sys-\(act)"
         case let .service(unit, act): return "svc-\(unit)-\(act)"
+        case let .gpio(bcm, act): return "gpio-\(bcm)-\(act)"
         }
     }
 }
@@ -132,6 +140,16 @@ final class AppState {
 
     var terminalOutput: String = ""
     var isTerminalConnected: Bool = false
+
+    var currentRemotePath: String = "~"
+    var fileEntries: [FfiRemoteFileEntry] = []
+    var isLoadingFiles: Bool = false
+    var selectedFileEntry: FfiRemoteFileEntry?
+    var selectedFilePreviewText: String?
+    var isBinaryPreview: Bool = false
+
+    var gpioPins: [FfiGpioPin] = []
+    var isLoadingGpio: Bool = false
 
     var lastError: String?
     var isConnecting: Bool = false
@@ -205,6 +223,12 @@ final class AppState {
         selectedServiceUnit = nil
         serviceLogs = []
         terminalOutput = ""
+        currentRemotePath = "~"
+        fileEntries = []
+        selectedFileEntry = nil
+        selectedFilePreviewText = nil
+        isBinaryPreview = false
+        gpioPins = []
 
         guard let host = selectedHost else { return }
 
@@ -694,6 +718,184 @@ final class AppState {
             triggerSystemAction(action, sudoPassword: password)
         case let .service(unit, action):
             performServiceAction(unit: unit, action: action, sudoPassword: password)
+        case let .gpio(bcmGpio, action):
+            performGpioAction(bcmGpio: bcmGpio, action: action, sudoPassword: password)
+        }
+    }
+
+    func loadDirectory(_ path: String) {
+        guard let session else { return }
+        isLoadingFiles = true
+        Task {
+            do {
+                let listing = try await Task.detached(priority: .userInitiated) {
+                    try session.listDirectory(path: path)
+                }.value
+                self.currentRemotePath = listing.currentPath
+                self.fileEntries = listing.entries
+                self.isLoadingFiles = false
+            } catch {
+                self.isLoadingFiles = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func navigateUpDirectory() {
+        let cur = currentRemotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if cur.isEmpty {
+            loadDirectory("/")
+            return
+        }
+        let parent = (currentRemotePath as NSString).deletingLastPathComponent
+        loadDirectory(parent.isEmpty ? "/" : parent)
+    }
+
+    func previewFile(_ entry: FfiRemoteFileEntry) {
+        guard let session, entry.kind != .directory else { return }
+        selectedFileEntry = entry
+        selectedFilePreviewText = nil
+        isBinaryPreview = false
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try session.readFileBytes(path: entry.path, maxBytes: 512 * 1024)
+                }.value
+                if let text = String(data: data, encoding: .utf8) {
+                    self.selectedFilePreviewText = text
+                    self.isBinaryPreview = false
+                } else {
+                    self.selectedFilePreviewText = nil
+                    self.isBinaryPreview = true
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func savePreviewedFile(content: String) {
+        guard let session, let entry = selectedFileEntry else { return }
+        let data = Data(content.utf8)
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.writeFileBytes(path: entry.path, data: data)
+                }.value
+                self.selectedFilePreviewText = content
+                self.loadDirectory(self.currentRemotePath)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func uploadLocalFile(from url: URL) {
+        guard let session else { return }
+        guard let data = try? Data(contentsOf: url) else {
+            lastError = "Could not read local file"
+            return
+        }
+        let fileName = url.lastPathComponent
+        let dest = currentRemotePath == "/" ? "/\(fileName)" : "\(currentRemotePath)/\(fileName)"
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.writeFileBytes(path: dest, data: data)
+                }.value
+                self.loadDirectory(self.currentRemotePath)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func downloadFile(_ entry: FfiRemoteFileEntry, to url: URL) {
+        guard let session else { return }
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try session.readFileBytes(path: entry.path, maxBytes: 25 * 1024 * 1024)
+                }.value
+                try data.write(to: url)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func createRemoteFolder(name: String) {
+        guard let session else { return }
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let dest = currentRemotePath == "/" ? "/\(clean)" : "\(currentRemotePath)/\(clean)"
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.createDirectory(path: dest)
+                }.value
+                self.loadDirectory(self.currentRemotePath)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func deleteRemoteEntry(_ entry: FfiRemoteFileEntry) {
+        guard let session else { return }
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.deletePath(path: entry.path)
+                }.value
+                if self.selectedFileEntry?.path == entry.path {
+                    self.selectedFileEntry = nil
+                    self.selectedFilePreviewText = nil
+                }
+                self.loadDirectory(self.currentRemotePath)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func refreshGpio() {
+        guard let session else { return }
+        isLoadingGpio = true
+        Task {
+            do {
+                let pins = try await Task.detached(priority: .utility) {
+                    try session.listGpioPins()
+                }.value
+                self.gpioPins = pins
+                self.isLoadingGpio = false
+            } catch {
+                self.isLoadingGpio = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func performGpioAction(bcmGpio: UInt8, action: FfiGpioPinAction, sudoPassword: String? = nil) {
+        guard let session, let host = selectedHost else { return }
+        let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
+        let effectiveSudo = sudoPassword ?? storedSudo
+
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.setGpioPin(bcmGpio: bcmGpio, action: action, sudoPassword: effectiveSudo)
+                }.value
+                self.refreshGpio()
+            } catch let ffiErr as FfiError {
+                if case .SudoRequired = ffiErr {
+                    self.pendingSudoRequest = .gpio(bcmGpio: bcmGpio, action: action)
+                } else {
+                    self.lastError = ffiErr.localizedDescription
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+            }
         }
     }
 

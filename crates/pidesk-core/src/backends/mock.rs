@@ -1,11 +1,14 @@
 use crate::backend::{HostBackend, TerminalInput, TerminalSessionHandle};
+use crate::parsers::build_pi_40pin_header;
 use async_trait::async_trait;
 use pidesk_domain::{
     BackendCapabilities, ContainerAction, ContainerHealth, ContainerMount, ContainerNetwork,
-    ContainerState, DiskUsage, DockerContainer, DockerContainerDetails, LogLine,
-    NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction,
-    SystemMetrics, SystemdService, ThrottlingStatus,
+    ContainerState, DirectoryListing, DiskUsage, DockerContainer, DockerContainerDetails,
+    FileEntryKind, GpioPin, GpioPinAction, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo,
+    ProcessSignal, RemoteFileEntry, ServiceAction, SystemAction, SystemMetrics, SystemdService,
+    ThrottlingStatus,
 };
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
@@ -23,6 +26,9 @@ struct DemoState {
     processes: Vec<ProcessInfo>,
     containers: Vec<DockerContainer>,
     services: Vec<SystemdService>,
+    files: BTreeMap<String, Vec<u8>>,
+    dirs: Vec<String>,
+    gpio_pins: Vec<GpioPin>,
 }
 
 impl DemoPiBackend {
@@ -239,6 +245,56 @@ impl DemoPiBackend {
             },
         ];
 
+        let dirs = vec![
+            "/home/pi".into(),
+            "/home/pi/docker".into(),
+            "/home/pi/scripts".into(),
+        ];
+        let mut files = BTreeMap::new();
+        files.insert(
+            "/home/pi/README.md".into(),
+            b"# Raspberry Pi 5 Homelab\n\nManaged via Pi-Desk.\n".to_vec(),
+        );
+        files.insert(
+            "/home/pi/docker/docker-compose.yml".into(),
+            b"services:\n  homeassistant:\n    image: ghcr.io/home-assistant/home-assistant:stable\n    restart: unless-stopped\n".to_vec(),
+        );
+        files.insert(
+            "/home/pi/scripts/backup.sh".into(),
+            b"#!/usr/bin/env bash\nset -euo pipefail\necho \"Backup complete\"\n".to_vec(),
+        );
+
+        let mut gpio_pins = build_pi_40pin_header();
+        for p in &mut gpio_pins {
+            match p.bcm_gpio {
+                Some(17) => {
+                    p.mode = "OUT".into();
+                    p.level = Some(true);
+                    p.pull = Some("DOWN".into());
+                }
+                Some(27) => {
+                    p.mode = "OUT".into();
+                    p.level = Some(false);
+                    p.pull = Some("DOWN".into());
+                }
+                Some(22) => {
+                    p.mode = "OUT".into();
+                    p.level = Some(true);
+                    p.pull = Some("NONE".into());
+                }
+                Some(2) | Some(3) => {
+                    p.mode = "ALT".into();
+                    p.level = Some(true);
+                    p.pull = Some("UP".into());
+                }
+                Some(_) => {
+                    p.level = Some(false);
+                    p.pull = Some("DOWN".into());
+                }
+                None => {}
+            }
+        }
+
         Self {
             hostname,
             state: Mutex::new(DemoState {
@@ -248,6 +304,9 @@ impl DemoPiBackend {
                 processes,
                 containers,
                 services,
+                files,
+                dirs,
+                gpio_pins,
             }),
         }
     }
@@ -268,8 +327,8 @@ impl HostBackend for DemoPiBackend {
             supports_push_alerts: false,
             supports_terminal: true,
             supports_systemd: true,
-            supports_sftp: false,
-            supports_gpio: false,
+            supports_sftp: true,
+            supports_gpio: true,
         }
     }
 
@@ -688,6 +747,163 @@ impl HostBackend for DemoPiBackend {
             input_tx,
             output_rx,
         })
+    }
+
+    async fn list_directory(&self, path: &str) -> Result<DirectoryListing, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let current = if path.trim().is_empty() || path.trim() == "~" {
+            "/home/pi".to_string()
+        } else {
+            path.trim().trim_end_matches('/').to_string()
+        };
+        let current_norm = if current.is_empty() { "/".to_string() } else { current };
+        let prefix = if current_norm == "/" {
+            "/".to_string()
+        } else {
+            format!("{current_norm}/")
+        };
+
+        let mut entries = Vec::new();
+        for d in &st.dirs {
+            if let Some(rest) = d.strip_prefix(&prefix) {
+                if !rest.is_empty() && !rest.contains('/') {
+                    entries.push(RemoteFileEntry {
+                        name: rest.to_string(),
+                        path: d.clone(),
+                        kind: FileEntryKind::Directory,
+                        size_bytes: 4096,
+                        permissions: "drwxr-xr-x".into(),
+                        owner: "pi".into(),
+                        modified_at: "2026-12-28T12:00:00".into(),
+                    });
+                }
+            }
+        }
+        for (fpath, data) in &st.files {
+            if let Some(rest) = fpath.strip_prefix(&prefix) {
+                if !rest.is_empty() && !rest.contains('/') {
+                    entries.push(RemoteFileEntry {
+                        name: rest.to_string(),
+                        path: fpath.clone(),
+                        kind: FileEntryKind::File,
+                        size_bytes: data.len() as u64,
+                        permissions: "-rw-r--r--".into(),
+                        owner: "pi".into(),
+                        modified_at: "2026-12-28T14:30:00".into(),
+                    });
+                }
+            }
+        }
+        entries.sort_by(|a, b| {
+            let ad = a.kind == FileEntryKind::Directory;
+            let bd = b.kind == FileEntryKind::Directory;
+            bd.cmp(&ad)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        Ok(DirectoryListing {
+            current_path: current_norm,
+            entries,
+        })
+    }
+
+    async fn read_file_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let data = st
+            .files
+            .get(path.trim())
+            .ok_or_else(|| PiDeskError::CommandFailed {
+                exit_code: 1,
+                stderr: format!("No such file: {path}"),
+            })?;
+        if data.len() as u64 > max_bytes {
+            return Err(PiDeskError::InvalidInput("File exceeds size limit".into()));
+        }
+        Ok(data.clone())
+    }
+
+    async fn write_file_bytes(&self, path: &str, data: &[u8]) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        st.files.insert(path.trim().to_string(), data.to_vec());
+        Ok(())
+    }
+
+    async fn create_directory(&self, path: &str) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let clean = path.trim().trim_end_matches('/').to_string();
+        if !st.dirs.contains(&clean) {
+            st.dirs.push(clean);
+        }
+        Ok(())
+    }
+
+    async fn delete_path(&self, path: &str) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let clean = path.trim().trim_end_matches('/').to_string();
+        if clean.is_empty() || clean == "/" || clean == "/home/pi" {
+            return Err(PiDeskError::InvalidInput("Protected path".into()));
+        }
+        st.files.remove(&clean);
+        st.dirs.retain(|d| d != &clean && !d.starts_with(&format!("{clean}/")));
+        let prefix = format!("{clean}/");
+        st.files.retain(|k, _| !k.starts_with(&prefix));
+        Ok(())
+    }
+
+    async fn list_gpio_pins(&self) -> Result<Vec<GpioPin>, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        Ok(st.gpio_pins.clone())
+    }
+
+    async fn set_gpio_pin(
+        &self,
+        bcm_gpio: u8,
+        action: GpioPinAction,
+        _sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        let pin = st
+            .gpio_pins
+            .iter_mut()
+            .find(|p| p.bcm_gpio == Some(bcm_gpio))
+            .ok_or_else(|| PiDeskError::InvalidInput(format!("Unknown BCM GPIO {bcm_gpio}")))?;
+        match action {
+            GpioPinAction::SetHigh => {
+                pin.mode = "OUT".into();
+                pin.level = Some(true);
+            }
+            GpioPinAction::SetLow => {
+                pin.mode = "OUT".into();
+                pin.level = Some(false);
+            }
+            GpioPinAction::SetInput => {
+                pin.mode = "IN".into();
+            }
+            GpioPinAction::SetOutput => {
+                pin.mode = "OUT".into();
+            }
+        }
+        Ok(())
     }
 
     async fn system_action(

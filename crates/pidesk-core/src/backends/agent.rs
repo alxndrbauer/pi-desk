@@ -1,9 +1,9 @@
 use crate::backend::{HostBackend, TerminalSessionHandle};
 use async_trait::async_trait;
 use pidesk_domain::{
-    BackendCapabilities, ContainerAction, DockerContainer, DockerContainerDetails, HostProfile,
-    LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
-    SystemdService,
+    BackendCapabilities, ContainerAction, DirectoryListing, DockerContainer, DockerContainerDetails,
+    GpioPin, GpioPinAction, HostProfile, LogLine, PiDeskError, ProcessInfo, ProcessSignal,
+    ServiceAction, SystemAction, SystemMetrics, SystemdService,
 };
 use tokio::sync::mpsc;
 
@@ -106,6 +106,39 @@ impl HostBackend for AgentBackend {
         _cols: u32,
         _rows: u32,
     ) -> Result<TerminalSessionHandle, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn list_directory(&self, _path: &str) -> Result<DirectoryListing, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn read_file_bytes(&self, _path: &str, _max_bytes: u64) -> Result<Vec<u8>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn write_file_bytes(&self, _path: &str, _data: &[u8]) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn create_directory(&self, _path: &str) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn delete_path(&self, _path: &str) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn list_gpio_pins(&self) -> Result<Vec<GpioPin>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn set_gpio_pin(
+        &self,
+        _bcm_gpio: u8,
+        _action: GpioPinAction,
+        _sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
         Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
     }
 

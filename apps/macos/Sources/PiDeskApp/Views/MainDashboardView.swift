@@ -179,6 +179,10 @@ struct MainDashboardView: View {
                         DockerView(appState: appState)
                     case .services:
                         ServicesView(appState: appState)
+                    case .files:
+                        FilesView(appState: appState)
+                    case .gpio:
+                        GpioView(appState: appState)
                     case .terminal:
                         TerminalView(appState: appState)
                     }

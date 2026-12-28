@@ -3,11 +3,13 @@
 "sidebar.discovered" = "Im LAN gefunden (mDNS)";
 "sidebar.views" = "Ansichten";
 "sidebar.roadmap" = "Vorgemerkt (v2+)";
-"sidebar.roadmap.items" = "SFTP · GPIO · Pi-Agent · QR-Export";
+"sidebar.roadmap.items" = "Pi-Agent · QR-Export";
 "tab.overview" = "Übersicht";
 "tab.processes" = "Prozesse";
 "tab.docker" = "Docker";
 "tab.services" = "Dienste";
+"tab.files" = "Dateien";
+"tab.gpio" = "GPIO";
 "tab.terminal" = "Terminal";
 "action.add_host" = "Host hinzufügen";
 "action.reboot" = "Neustart";
@@ -75,5 +77,14 @@
 "terminal.placeholder" = "Befehl eingeben…";
 "terminal.reconnect" = "Neu verbinden";
 "terminal.clear" = "Leeren";
+"files.upload" = "Hochladen";
+"files.download" = "Herunterladen";
+"files.new_folder" = "Neuer Ordner";
+"files.save" = "Speichern";
+"files.empty" = "Ordner ist leer";
+"files.select_hint" = "Datei zur Vorschau auswählen";
+"gpio.title" = "40-Pin GPIO Header";
+"gpio.select_hint" = "Pin im Header anklicken";
+"gpio.warning" = "Hardware-Pins nur ändern, wenn die angeschlossene Schaltung dazu passt.";
 
 
