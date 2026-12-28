@@ -1,0 +1,21 @@
+# Rust
+target/
+Cargo.lock
+
+# macOS SwiftPM & generated UniFFI artifacts
+apps/macos/.build/
+dist/
+apps/macos/Vendor/*.a
+apps/macos/Sources/PiDeskFFI/Generated/
+apps/macos/Sources/CPiDeskFFI/include/*.h
+apps/macos/Sources/CPiDeskFFI/include/module.modulemap
+
+# Android Gradle & generated native libs
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/local.properties
+apps/android/app/src/main/jniLibs/
+apps/android/app/src/main/java/uniffi/
+
+# OS
+.DS_Store

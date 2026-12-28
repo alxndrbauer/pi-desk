@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME="Pi-Desk"
+APP_DIR="$ROOT_DIR/dist/${APP_NAME}.app"
+CONTENTS="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS/MacOS"
+RESOURCES_DIR="$CONTENTS/Resources"
+
+"$ROOT_DIR/scripts/build-macos-ffi.sh"
+
+echo "==> Building macOS SwiftPM binary..."
+cd "$ROOT_DIR/apps/macos"
+swift build -c release
+BIN_PATH="$(swift build -c release --show-bin-path)/PiDeskApp"
+BUNDLE_PATH="$(swift build -c release --show-bin-path)/PiDeskApp_PiDeskApp.bundle"
+
+rm -rf "$APP_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+cp "$BIN_PATH" "$MACOS_DIR/PiDeskApp"
+chmod +x "$MACOS_DIR/PiDeskApp"
+
+if [[ -d "$BUNDLE_PATH" ]]; then
+  cp -R "$BUNDLE_PATH" "$RESOURCES_DIR/"
+fi
+
+cat > "$CONTENTS/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>PiDeskApp</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.pidesk.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Pi-Desk</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Pi-Desk uses the local network to discover Raspberry Pi devices via Bonjour/mDNS and connect over SSH.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ssh._tcp</string>
+        <string>_pidesk._tcp</string>
+    </array>
+</dict>
+</plist>
+PLIST
+
+echo "==> Built clickable app bundle at: $APP_DIR"

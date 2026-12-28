@@ -1,0 +1,289 @@
+package dev.pidesk.app.data
+
+import dev.pidesk.app.model.ContainerAction
+import dev.pidesk.app.model.ContainerHealth
+import dev.pidesk.app.model.ContainerMount
+import dev.pidesk.app.model.ContainerNetwork
+import dev.pidesk.app.model.ContainerState
+import dev.pidesk.app.model.DiskUsage
+import dev.pidesk.app.model.DockerContainer
+import dev.pidesk.app.model.DockerContainerDetails
+import dev.pidesk.app.model.LogLine
+import dev.pidesk.app.model.NetworkInterfaceStats
+import dev.pidesk.app.model.ProcessInfo
+import dev.pidesk.app.model.SystemMetrics
+import dev.pidesk.app.model.ThrottlingStatus
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Abstraction over a host session.
+ *
+ * When native `.so` libraries + Kotlin UniFFI bindings are built via
+ * `scripts/build-android-ffi.sh`, implement `UniFfiHostSession` wrapping
+ * `uniffi.pidesk_ffi.PiDeskSession` behind this exact interface.
+ */
+interface HostSession {
+    suspend fun pollMetrics(): SystemMetrics
+    suspend fun listProcesses(): List<ProcessInfo>
+    suspend fun killProcess(pid: Int, force: Boolean)
+    suspend fun listContainers(): List<DockerContainer>
+    suspend fun inspectContainer(id: String): DockerContainerDetails
+    suspend fun containerAction(id: String, action: ContainerAction)
+    suspend fun fetchContainerLogs(id: String, tail: Int = 200): List<LogLine>
+    fun streamContainerLogs(id: String, tail: Int = 200): Flow<LogLine>
+    suspend fun reboot()
+}
+
+/**
+ * Built-in Raspberry Pi 5 live simulator mirroring `pidesk_core::DemoPiBackend`.
+ */
+class DemoHostSession(private val hostname: String) : HostSession {
+    private var tick = 0L
+    private var rxTotal = 14_200_000_000L
+    private var txTotal = 3_800_000_000L
+
+    private val processes = mutableListOf(
+        ProcessInfo(1842, "python3", "/usr/bin/python3 -m homeassistant", "root", 14.2f, 624L * 1024 * 1024),
+        ProcessInfo(912, "dockerd", "/usr/bin/dockerd -H fd://", "root", 4.8f, 184L * 1024 * 1024),
+        ProcessInfo(2210, "postgres", "postgres: 16/main: writer", "postgres", 2.6f, 240L * 1024 * 1024),
+        ProcessInfo(3104, "caddy", "caddy run --config /etc/caddy/Caddyfile", "caddy", 1.4f, 48L * 1024 * 1024),
+        ProcessInfo(412, "mosquitto", "/usr/sbin/mosquitto", "mosquitto", 0.7f, 18L * 1024 * 1024)
+    )
+
+    private val containers = mutableListOf(
+        DockerContainer(
+            id = "a1b2c3d4e5f6",
+            name = "homeassistant",
+            image = "ghcr.io/home-assistant:stable",
+            state = ContainerState.RUNNING,
+            statusText = "Up 6 days (healthy)",
+            composeProject = "smarthome",
+            composeService = "homeassistant",
+            health = ContainerHealth.HEALTHY,
+            cpuPercent = 12.4f,
+            memoryBytes = 620L * 1024 * 1024,
+            memoryLimitBytes = 2048L * 1024 * 1024,
+            memoryPercent = 30.3f,
+            netRxBytes = 480_000_000L,
+            netTxBytes = 145_000_000L,
+            blockReadBytes = 1_240_000_000L,
+            blockWriteBytes = 310_000_000L,
+            pids = 28,
+            restartCount = 0,
+            restartPolicy = "unless-stopped",
+            oomKilled = false,
+            exitCode = 0,
+            ports = listOf("0.0.0.0:8123->8123/tcp")
+        ),
+        DockerContainer(
+            id = "b2c3d4e5f6a1",
+            name = "mosquitto-mqtt",
+            image = "eclipse-mosquitto:2",
+            state = ContainerState.RUNNING,
+            statusText = "Up 6 days",
+            composeProject = "smarthome",
+            composeService = "mqtt",
+            health = ContainerHealth.HEALTHY,
+            cpuPercent = 0.8f,
+            memoryBytes = 22L * 1024 * 1024,
+            memoryLimitBytes = 512L * 1024 * 1024,
+            memoryPercent = 4.3f,
+            netRxBytes = 38_000_000L,
+            netTxBytes = 41_000_000L,
+            blockReadBytes = 14_000_000L,
+            blockWriteBytes = 2_400_000L,
+            pids = 4,
+            restartCount = 0,
+            restartPolicy = "unless-stopped",
+            oomKilled = false,
+            exitCode = 0,
+            ports = listOf("0.0.0.0:1883->1883/tcp")
+        ),
+        DockerContainer(
+            id = "c3d4e5f6a1b2",
+            name = "caddy-proxy",
+            image = "caddy:2-alpine",
+            state = ContainerState.RUNNING,
+            statusText = "Up 14 days",
+            composeProject = "infra",
+            composeService = "proxy",
+            health = ContainerHealth.NONE,
+            cpuPercent = 1.2f,
+            memoryBytes = 48L * 1024 * 1024,
+            memoryLimitBytes = 1024L * 1024 * 1024,
+            memoryPercent = 4.7f,
+            netRxBytes = 2_100_000_000L,
+            netTxBytes = 1_850_000_000L,
+            blockReadBytes = 92_000_000L,
+            blockWriteBytes = 18_000_000L,
+            pids = 11,
+            restartCount = 2,
+            restartPolicy = "always",
+            oomKilled = false,
+            exitCode = 0,
+            ports = listOf("0.0.0.0:80->80/tcp", "0.0.0.0:443->443/tcp")
+        ),
+        DockerContainer(
+            id = "d4e5f6a1b2c3",
+            name = "backup-worker",
+            image = "restic/restic:latest",
+            state = ContainerState.EXITED,
+            statusText = "Exited (137) 3 hours ago",
+            composeProject = "infra",
+            composeService = "backup",
+            health = ContainerHealth.NONE,
+            cpuPercent = 0f,
+            memoryBytes = 0L,
+            memoryLimitBytes = 512L * 1024 * 1024,
+            memoryPercent = 0f,
+            netRxBytes = 12_000_000L,
+            netTxBytes = 890_000_000L,
+            blockReadBytes = 4_200_000_000L,
+            blockWriteBytes = 45_000_000L,
+            pids = 0,
+            restartCount = 1,
+            restartPolicy = "on-failure",
+            oomKilled = true,
+            exitCode = 137
+        )
+    )
+
+    override suspend fun pollMetrics(): SystemMetrics {
+        tick++
+        val t = tick * 0.35
+        val cpuTotal = (32.0 + sin(t) * 11.0 + cos(t * 2.1) * 4.5).coerceIn(8.0, 92.0).toFloat()
+        val cores = listOf(
+            (cpuTotal - 5f + sin(t * 1.3).toFloat() * 6f).coerceIn(4f, 99f),
+            (cpuTotal + 7f + cos(t * 1.7).toFloat() * 5f).coerceIn(4f, 99f),
+            (cpuTotal - 2f + sin(t * 0.9).toFloat() * 4f).coerceIn(4f, 99f),
+            (cpuTotal + 3f + cos(t * 2.3).toFloat() * 6f).coerceIn(4f, 99f)
+        )
+        val rxRate = 2_400_000.0 + abs(sin(t * 1.4)) * 9_500_000.0
+        val txRate = 420_000.0 + abs(cos(t * 0.9)) * 1_800_000.0
+        rxTotal += (rxRate * 2).toLong()
+        txTotal += (txRate * 2).toLong()
+
+        return SystemMetrics(
+            timestampUnixMs = System.currentTimeMillis(),
+            cpuTotalPercent = cpuTotal,
+            cpuPerCorePercent = cores,
+            loadAvg1m = 0.78f + abs(sin(t)).toFloat() * 0.35f,
+            loadAvg5m = 0.72f,
+            loadAvg15m = 0.65f,
+            ramUsedBytes = (4_200_000_000.0 + sin(t) * 180_000_000.0).toLong(),
+            ramTotalBytes = 8_589_934_592L,
+            disks = listOf(DiskUsage("/", "/dev/nvme0n1p2", 256_000_000_000L, 84_600_000_000L, 171_400_000_000L, 33.05f)),
+            network = listOf(NetworkInterfaceStats("eth0", rxTotal, txTotal, rxRate, txRate)),
+            socTempCelsius = 50.5f + (cpuTotal - 30f) * 0.14f + cos(t * 0.5).toFloat() * 0.8f,
+            throttling = ThrottlingStatus(0, underVoltageNow = false, throttledNow = false),
+            uptimeSeconds = 14 * 86400L + 6 * 3600L + tick * 2,
+            hostname = hostname,
+            osPrettyName = "Debian GNU/Linux 12 (bookworm)",
+            architecture = "aarch64"
+        )
+    }
+
+    override suspend fun listProcesses(): List<ProcessInfo> = processes.toList()
+
+    override suspend fun killProcess(pid: Int, force: Boolean) {
+        processes.removeAll { it.pid == pid }
+    }
+
+    override suspend fun listContainers(): List<DockerContainer> {
+        containers.forEachIndexed { idx, c ->
+            if (c.state == ContainerState.RUNNING) {
+                val phase = tick * 0.4 + idx * 1.1
+                val baseCpu = if (idx == 0) 11.5 else 1.4
+                val cpu = (baseCpu + abs(sin(phase)) * 4.8).coerceIn(0.2, 95.0).toFloat()
+
+                val limit = c.memoryLimitBytes ?: 1024L * 1024 * 1024
+                val baseMem = if (idx == 0) 620.0 else 36.0
+                val memMb = (baseMem + cos(phase * 0.7) * (if (idx == 0) 28.0 else 6.0)).coerceAtLeast(12.0)
+                val memBytes = (memMb * 1024 * 1024).toLong()
+                val memPct = ((memBytes.toDouble() / limit.toDouble()) * 100.0).toFloat()
+
+                val rxDelta = (18_000.0 + abs(sin(phase)) * 95_000.0).toLong()
+                val txDelta = (6_000.0 + abs(cos(phase)) * 34_000.0).toLong()
+                val brDelta = (12_000.0 + abs(sin(phase * 1.3)) * 60_000.0).toLong()
+                val bwDelta = (4_000.0 + abs(cos(phase * 0.8)) * 25_000.0).toLong()
+
+                containers[idx] = c.copy(
+                    cpuPercent = cpu,
+                    memoryBytes = memBytes,
+                    memoryPercent = memPct,
+                    netRxBytes = c.netRxBytes?.plus(rxDelta),
+                    netTxBytes = c.netTxBytes?.plus(txDelta),
+                    blockReadBytes = c.blockReadBytes?.plus(brDelta),
+                    blockWriteBytes = c.blockWriteBytes?.plus(bwDelta)
+                )
+            }
+        }
+        return containers.toList()
+    }
+
+    override suspend fun inspectContainer(id: String): DockerContainerDetails {
+        val c = containers.first { it.id == id || it.name == id }
+        return DockerContainerDetails(
+            id = c.id,
+            name = c.name,
+            image = c.image,
+            createdAt = "2026-12-14T10:12:00Z",
+            startedAt = "2026-12-22T06:30:00Z",
+            restartPolicy = c.restartPolicy ?: "no",
+            restartCount = c.restartCount ?: 0,
+            oomKilled = c.oomKilled,
+            exitCode = c.exitCode ?: 0,
+            health = c.health,
+            healthLastOutput = if (c.health == ContainerHealth.HEALTHY) "HTTP 200 OK (11ms)" else null,
+            ports = c.ports,
+            networks = listOf(ContainerNetwork("${c.composeProject ?: "bridge"}_default", "172.19.0.4")),
+            mounts = listOf(
+                ContainerMount("/opt/stacks/${c.name}/config", "/config", false, "bind"),
+                ContainerMount("/etc/localtime", "/etc/localtime", true, "bind")
+            ),
+            envMasked = listOf("TZ=Europe/Berlin", "PUID=1000", "API_TOKEN=••••••", "DB_PASSWORD=••••••")
+        )
+    }
+
+    override suspend fun containerAction(id: String, action: ContainerAction) {
+        val idx = containers.indexOfFirst { it.id == id || it.name == id }
+        if (idx >= 0) {
+            val c = containers[idx]
+            containers[idx] = when (action) {
+                ContainerAction.START -> c.copy(state = ContainerState.RUNNING, statusText = "Up Just now")
+                ContainerAction.STOP -> c.copy(state = ContainerState.EXITED, statusText = "Exited (0) Just now")
+                ContainerAction.RESTART -> c.copy(state = ContainerState.RUNNING, statusText = "Up 1 second (restarted)")
+            }
+        }
+    }
+
+    override suspend fun fetchContainerLogs(id: String, tail: Int): List<LogLine> {
+        val name = containers.firstOrNull { it.id == id || it.name == id }?.name ?: id
+        return listOf(
+            LogLine("2026-12-28T12:55:41Z", "stdout", "[$name] Service initialized and listening"),
+            LogLine("2026-12-28T12:55:44Z", "stdout", "[$name] Healthcheck OK (12ms)"),
+            LogLine("2026-12-28T12:55:47Z", "stderr", "[$name] WARN retrying upstream sync (1/3)"),
+            LogLine("2026-12-28T12:55:48Z", "stdout", "[$name] Sync completed successfully (tick $tick)")
+        ).takeLast(tail)
+    }
+
+    override fun streamContainerLogs(id: String, tail: Int): Flow<LogLine> = flow {
+        val name = containers.firstOrNull { it.id == id || it.name == id }?.name ?: id
+        fetchContainerLogs(id, tail).forEach { emit(it) }
+        var seq = 1L
+        while (true) {
+            delay(2000L)
+            emit(LogLine("+${seq * 2}s", "stdout", "[$name] Heartbeat & worker cycle #$seq OK"))
+            seq++
+        }
+    }
+
+    override suspend fun reboot() {
+        // No-op in Demo mode
+    }
+}

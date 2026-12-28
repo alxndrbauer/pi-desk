@@ -1,0 +1,14 @@
+[package]
+name = "pidesk-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+pidesk-domain = { path = "../pidesk-domain" }
+russh = "0.67"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Pi-Desk</string>
+    <string name="tab_overview">Overview</string>
+    <string name="tab_processes">Processes</string>
+    <string name="tab_docker">Docker</string>
+    <string name="action_add_host">Add Host</string>
+    <string name="action_reboot">Reboot</string>
+    <string name="action_kill">Kill</string>
+    <string name="action_start">Start</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_logs">Logs</string>
+    <string name="action_details_logs">Details &amp; Logs</string>
+    <string name="docker_details">Details</string>
+    <string name="docker_metrics">Metrics</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_delete_host">Remove</string>
+    <string name="status_healthy">No Throttling</string>
+    <string name="status_throttled">Throttled</string>
+    <string name="status_demo">Demo Mode</string>
+    <string name="metric_cpu">CPU Usage</string>
+    <string name="metric_temp">SoC Temperature</string>
+    <string name="metric_ram">Memory (RAM)</string>
+    <string name="metric_disk">Storage</string>
+    <string name="metric_network">Network</string>
+    <string name="search_processes">Filter processes…</string>
+    <string name="search_logs">Filter logs…</string>
+    <string name="discovered_lan">LAN Discovered (mDNS)</string>
+    <string name="planned_v2">Planned (v2+): SSH Terminal · systemd · SFTP · GPIO · Pi-Agent · QR Export</string>
+</resources>

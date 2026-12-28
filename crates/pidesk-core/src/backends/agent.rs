@@ -1,0 +1,89 @@
+use crate::backend::HostBackend;
+use async_trait::async_trait;
+use pidesk_domain::{
+    BackendCapabilities, ContainerAction, DockerContainer, DockerContainerDetails, HostProfile,
+    LogLine, PiDeskError, ProcessInfo, ProcessSignal, SystemAction, SystemMetrics,
+};
+use tokio::sync::mpsc;
+
+/// Placeholder backend for the planned v2+ lightweight Rust Pi-Agent.
+///
+/// Shares `pidesk-domain` types so persistent history and push alerts can be
+/// enabled without changing the FFI or UI layers.
+pub struct AgentBackend {
+    pub profile: HostProfile,
+}
+
+impl AgentBackend {
+    pub fn new(profile: HostProfile) -> Self {
+        Self { profile }
+    }
+}
+
+#[async_trait]
+impl HostBackend for AgentBackend {
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            supports_history: true,
+            supports_push_alerts: true,
+            supports_terminal: true,
+            supports_systemd: true,
+            supports_sftp: true,
+            supports_gpio: true,
+        }
+    }
+
+    async fn connect(&self) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability(
+            "Pi-Agent protocol is planned for v2+".into(),
+        ))
+    }
+
+    async fn disconnect(&self) -> Result<(), PiDeskError> {
+        Ok(())
+    }
+
+    async fn fetch_metrics(&self) -> Result<SystemMetrics, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn list_processes(&self) -> Result<Vec<ProcessInfo>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn kill_process(&self, _pid: u32, _signal: ProcessSignal) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn list_containers(&self) -> Result<Vec<DockerContainer>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn inspect_container(&self, _id: &str) -> Result<DockerContainerDetails, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn container_action(&self, _id: &str, _action: ContainerAction) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn fetch_container_logs(&self, _id: &str, _tail: u32) -> Result<Vec<LogLine>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn stream_container_logs(
+        &self,
+        _id: &str,
+        _tail: u32,
+    ) -> Result<mpsc::Receiver<LogLine>, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+
+    async fn system_action(
+        &self,
+        _action: SystemAction,
+        _sudo_password: Option<&str>,
+    ) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability("Pi-Agent v2+".into()))
+    }
+}

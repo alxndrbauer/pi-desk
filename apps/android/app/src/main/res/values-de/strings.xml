@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Pi-Desk</string>
+    <string name="tab_overview">Übersicht</string>
+    <string name="tab_processes">Prozesse</string>
+    <string name="tab_docker">Docker</string>
+    <string name="action_add_host">Host hinzufügen</string>
+    <string name="action_reboot">Neustart</string>
+    <string name="action_kill">Beenden</string>
+    <string name="action_start">Starten</string>
+    <string name="action_stop">Stoppen</string>
+    <string name="action_restart">Neustart</string>
+    <string name="action_logs">Logs</string>
+    <string name="action_details_logs">Details &amp; Logs</string>
+    <string name="docker_details">Details</string>
+    <string name="docker_metrics">Metriken</string>
+    <string name="action_copy">Kopieren</string>
+    <string name="action_delete_host">Entfernen</string>
+    <string name="status_healthy">Kein Throttling</string>
+    <string name="status_throttled">Gedrosselt</string>
+    <string name="status_demo">Demo-Modus</string>
+    <string name="metric_cpu">CPU-Auslastung</string>
+    <string name="metric_temp">SoC-Temperatur</string>
+    <string name="metric_ram">Arbeitsspeicher (RAM)</string>
+    <string name="metric_disk">Speicherplatz</string>
+    <string name="metric_network">Netzwerk</string>
+    <string name="search_processes">Prozesse filtern…</string>
+    <string name="search_logs">Logs filtern…</string>
+    <string name="discovered_lan">Im LAN gefunden (mDNS)</string>
+    <string name="planned_v2">Vorgemerkt (v2+): SSH-Terminal · systemd · SFTP · GPIO · Pi-Agent · QR-Export</string>
+</resources>
