@@ -99,7 +99,7 @@ struct FilesView: View {
                         }
                     }
                 }
-                .frame(minWidth: 340, maxWidth: .infinity)
+                .frame(minWidth: 240, maxWidth: .infinity)
 
                 Rectangle().fill(PiPalette.border).frame(width: 1)
 
@@ -160,7 +160,7 @@ struct FilesView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(minWidth: 340, maxWidth: .infinity)
+                .frame(minWidth: 240, maxWidth: .infinity)
                 .background(PiPalette.canvas)
             }
         }

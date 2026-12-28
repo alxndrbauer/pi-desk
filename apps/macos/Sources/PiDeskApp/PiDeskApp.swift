@@ -29,7 +29,7 @@ struct PiDeskApp: App {
     var body: some Scene {
         WindowGroup("Pi-Desk", id: "main") {
             MainDashboardView(appState: appState)
-                .frame(minWidth: 1000, minHeight: 650)
+                .frame(minWidth: 820, minHeight: 600)
         }
         .windowStyle(.hiddenTitleBar)
 

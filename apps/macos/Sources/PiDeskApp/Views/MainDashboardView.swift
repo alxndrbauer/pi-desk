@@ -5,6 +5,7 @@ import SwiftUI
 struct MainDashboardView: View {
     @Bindable var appState: AppState
     @ViewState private var confirmReboot = false
+    @ViewState private var showSidebar = true
 
     private var runningContainersCount: Int {
         appState.containers.filter { $0.state == .running }.count
@@ -22,8 +23,9 @@ struct MainDashboardView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Left Frosted Sidebar
-            VStack(alignment: .leading, spacing: 0) {
+            if showSidebar {
+                // Left Frosted Sidebar
+                VStack(alignment: .leading, spacing: 0) {
                 SidebarBrandHeader(appState: appState)
 
                 ScrollView {
@@ -107,18 +109,20 @@ struct MainDashboardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.primary.opacity(0.03))
             }
-            .frame(width: 264)
+            .frame(width: 252)
             .background(PiPalette.sidebar)
 
             Rectangle()
                 .fill(PiPalette.border)
                 .frame(width: 1)
+            }
 
             // Right Main Workspace
             VStack(spacing: 0) {
                 WorkspaceTopBar(
                     appState: appState,
                     runningContainersCount: runningContainersCount,
+                    showSidebar: $showSidebar,
                     onConfirmReboot: { confirmReboot = true }
                 )
 
@@ -384,14 +388,31 @@ private struct DiscoveredHostRow: View {
 private struct WorkspaceTopBar: View {
     @Bindable var appState: AppState
     let runningContainersCount: Int
+    @Binding var showSidebar: Bool
     let onConfirmReboot: () -> Void
 
-    var body: some View {
-        HStack(spacing: 14) {
+    private var hostHeader: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showSidebar.toggle()
+                }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.callout)
+                    .padding(6)
+                    .background(PiPalette.subSurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Toggle Sidebar")
+
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
                     Text(appState.selectedHost?.name ?? "Pi-Desk")
                         .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     if let m = appState.currentMetrics {
                         PillBadge(text: m.architecture, color: .secondary)
                     }
@@ -399,19 +420,23 @@ private struct WorkspaceTopBar: View {
                 Text(appState.selectedHost?.hostname ?? "")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+        }
+    }
 
-            Spacer()
+    private var tabBar: some View {
+        FloatingTabBar(
+            selection: $appState.selectedSection,
+            processCount: appState.processes.count,
+            runningContainerCount: runningContainersCount,
+            serviceCount: appState.services.count
+        )
+    }
 
-            FloatingTabBar(
-                selection: $appState.selectedSection,
-                processCount: appState.processes.count,
-                runningContainerCount: runningContainersCount,
-                serviceCount: appState.services.count
-            )
-
-            Spacer()
-
+    private var trailingControls: some View {
+        HStack(spacing: 10) {
             if let m = appState.currentMetrics {
                 HStack(spacing: 8) {
                     StatusDot(color: .green, size: 6, glow: false)
@@ -426,6 +451,8 @@ private struct WorkspaceTopBar: View {
                     }
                 }
                 .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Color.primary.opacity(0.05), in: Capsule())
@@ -450,6 +477,32 @@ private struct WorkspaceTopBar: View {
             }
             .buttonStyle(.plain)
             .help(L("action.reboot"))
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            // Wide window: single-row header
+            HStack(spacing: 14) {
+                hostHeader
+                Spacer(minLength: 8)
+                tabBar
+                Spacer(minLength: 8)
+                trailingControls
+            }
+
+            // Standard / narrow window: clean 2-row header with scrollable single-line tabs
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    hostHeader
+                    Spacer(minLength: 8)
+                    trailingControls
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    tabBar
+                }
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)

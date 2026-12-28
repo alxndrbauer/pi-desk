@@ -10,18 +10,33 @@ struct OverviewView: View {
             if let m = appState.currentMetrics {
                 VStack(alignment: .leading, spacing: 16) {
                     // System Info Strip
-                    HStack(spacing: 10) {
-                        PillBadge(text: m.osPrettyName, color: .secondary, systemImage: "server.rack")
-                        PillBadge(text: "Kernel \(m.kernelVersion)", color: .secondary)
-                        PillBadge(text: formatUptime(m.uptimeSeconds), color: .green, systemImage: "clock")
-                        Spacer()
-                        Text(String(format: "Load %.2f · %.2f · %.2f", m.loadAvg1m, m.loadAvg5m, m.loadAvg15m))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            PillBadge(text: m.osPrettyName, color: .secondary, systemImage: "server.rack")
+                            PillBadge(text: "Kernel \(m.kernelVersion)", color: .secondary)
+                            PillBadge(text: formatUptime(m.uptimeSeconds), color: .green, systemImage: "clock")
+                            Spacer(minLength: 8)
+                            Text(String(format: "Load %.2f · %.2f · %.2f", m.loadAvg1m, m.loadAvg5m, m.loadAvg15m))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                PillBadge(text: m.osPrettyName, color: .secondary, systemImage: "server.rack")
+                                PillBadge(text: "Kernel \(m.kernelVersion)", color: .secondary)
+                                PillBadge(text: formatUptime(m.uptimeSeconds), color: .green, systemImage: "clock")
+                            }
+                            Text(String(format: "Load %.2f · %.2f · %.2f", m.loadAvg1m, m.loadAvg5m, m.loadAvg15m))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
-                    // 2x2 Primary Telemetry Cards
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                    // Primary Telemetry Cards (2 columns on wide/normal, 1 column on narrow)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 700), spacing: 14)], spacing: 14) {
                         OverviewCpuCard(metrics: m, history: appState.history)
                         OverviewTempCard(metrics: m, history: appState.history)
                         OverviewMemoryCard(metrics: m, history: appState.history)
@@ -29,7 +44,7 @@ struct OverviewView: View {
                     }
 
                     // Bottom Quick-Glance Row: Docker + Top Processes
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 700), spacing: 14)], spacing: 14) {
                         QuickDockerCard(appState: appState)
                         QuickProcessesCard(appState: appState)
                     }

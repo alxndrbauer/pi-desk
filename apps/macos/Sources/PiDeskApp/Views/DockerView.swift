@@ -486,7 +486,7 @@ private struct DockerMetricsChartsPane: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 700), spacing: 14)], spacing: 14) {
                 DetailChartCard(
                     title: "CPU (%)",
                     value: container?.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "—"
@@ -792,7 +792,7 @@ private struct DockerDetailsPane: View {
 
                     // Ports & Networks Grid
                     if !d.ports.isEmpty || !d.networks.isEmpty {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 700), spacing: 14)], spacing: 14) {
                             if !d.ports.isEmpty {
                                 PiCard(padding: 14) {
                                     VStack(alignment: .leading, spacing: 8) {

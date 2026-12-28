@@ -110,6 +110,8 @@ struct PillBadge: View {
         .background(color.opacity(0.14), in: Capsule())
         .overlay(Capsule().stroke(color.opacity(0.28), lineWidth: 0.75))
         .foregroundStyle(color)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -165,9 +167,11 @@ struct FloatingTabBar: View {
                             .font(.caption.weight(.medium))
                         Text(section.localizedTitle)
                             .font(.callout.weight(isSelected ? .semibold : .medium))
+                            .lineLimit(1)
                         if section == .processes && processCount > 0 {
                             Text("\(processCount)")
                                 .font(.caption2.monospacedDigit())
+                                .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
@@ -177,6 +181,7 @@ struct FloatingTabBar: View {
                         } else if section == .docker && runningContainerCount > 0 {
                             Text("\(runningContainerCount)")
                                 .font(.caption2.monospacedDigit())
+                                .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
@@ -186,6 +191,7 @@ struct FloatingTabBar: View {
                         } else if section == .services && serviceCount > 0 {
                             Text("\(serviceCount)")
                                 .font(.caption2.monospacedDigit())
+                                .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(
@@ -194,6 +200,7 @@ struct FloatingTabBar: View {
                                 )
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(
@@ -205,6 +212,7 @@ struct FloatingTabBar: View {
                 .buttonStyle(.plain)
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(3)
         .background(PiPalette.subSurface, in: Capsule())
         .overlay(Capsule().stroke(PiPalette.border, lineWidth: 1))
