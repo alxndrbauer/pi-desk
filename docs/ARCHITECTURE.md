@@ -1,19 +1,19 @@
 # Pi-Desk Architecture
 
-## 1. Hybrid `HostBackend` Model (`SshBackend` · `DemoPiBackend` · `AgentBackend`)
+## 1. Hybrid `HostBackend` Model
 
-Pi-Desk separates UI, UniFFI, domain models, and transport/probing behind a single async trait in `pidesk-core`:
+Pi-Desk separates UI, UniFFI bindings, domain models, and transport behind a single async trait in `pidesk-core`:
 
-- **`SshBackend`** (`crates/pidesk-core/src/backends/ssh.rs`): Agentless SSH over `russh`, supporting batched telemetry (`METRICS_PROBE_CMD`), processes, Docker + live logs + `inspect`, `systemd` + `journalctl`, interactive `xterm-256color` PTY terminal, remote file operations, and 40-pin GPIO via `pinctrl`/`raspi-gpio`.
-- **`DemoPiBackend`** (`crates/pidesk-core/src/backends/mock.rs`): Built-in live Raspberry Pi 5 simulator covering every v1 and v2 capability without hardware.
-- **`AgentBackend`** (`crates/pidesk-core/src/backends/agent.rs`): Connects to the optional Rust `pidesk-agent` daemon (`crates/pidesk-agent`) over HTTP/1.1 with constant-time Bearer token auth, unlocking persistent 7-day metric history (`history.jsonl`) and threshold alerts (`AlertEvent`).
+- `SshBackend` (`crates/pidesk-core/src/backends/ssh.rs`): Agentless SSH over `russh`. Handles batched telemetry (`METRICS_PROBE_CMD`), processes, Docker stats/live logs/`inspect`, `systemd` + `journalctl`, an interactive `xterm-256color` PTY shell, remote file operations, and 40-pin GPIO via `pinctrl` or `raspi-gpio`.
+- `DemoPiBackend` (`crates/pidesk-core/src/backends/mock.rs`): Built-in Raspberry Pi 5 simulator for testing all features without hardware.
+- `AgentBackend` (`crates/pidesk-core/src/backends/agent.rs`): Connects to the optional Rust `pidesk-agent` daemon (`crates/pidesk-agent`) over HTTP/1.1 with constant-time Bearer token auth. Adds persistent 7-day metric history (`history.jsonl`) and threshold alerts (`AlertEvent`).
 
-## 2. Security & Credentials
+## 2. Security and Credentials
 
-- **Credential Storage**: Passwords, SSH key passphrases, optional `sudo` passwords, and Pi-Agent Bearer tokens live exclusively in **macOS Keychain** or **Android Keystore**.
-- **SSH Trust & Scoping**: Checks `~/.ssh/known_hosts` and per-host TOFU fingerprints (`HostKeyStatus::Unknown` / `Changed`), uses `IdentitiesOnly`-scoped `ssh-agent` (`SSH_AUTH_SOCK`), and asks explicit user permission before reading `~/.ssh/config`.
-- **Encrypted QR Host Transfer** (`crates/pidesk-core/src/export.rs` + `HostExportCrypto.kt`): PBKDF2-HMAC-SHA256 (210,000 iterations) + AES-256-GCM over `pidesk://import?v=1&data=...` without exporting secrets.
+- Passwords, SSH key passphrases, optional `sudo` passwords, and Pi-Agent Bearer tokens stay in macOS Keychain or Android Keystore.
+- SSH connections verify `~/.ssh/known_hosts` and per-host TOFU fingerprints (`HostKeyStatus::Unknown` or `Changed`), scope `ssh-agent` (`SSH_AUTH_SOCK`) to the configured `IdentityFile`, and ask permission before reading `~/.ssh/config`.
+- Encrypted QR host transfer (`crates/pidesk-core/src/export.rs` and `HostExportCrypto.kt`) uses PBKDF2-HMAC-SHA256 (210,000 iterations) and AES-256-GCM over `pidesk://import?v=1&data=...` without exporting secrets.
 
 ## 3. Planned (v3+)
 
-- Native **Linux** (`apps/linux`) and **iOS** (`apps/ios`) apps sharing `pidesk-core` / `pidesk-ffi`.
+Native Linux (`apps/linux`) and iOS (`apps/ios`) apps sharing `pidesk-core` and `pidesk-ffi`.

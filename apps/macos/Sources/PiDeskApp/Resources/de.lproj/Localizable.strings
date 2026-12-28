@@ -55,7 +55,7 @@
 "discovery.scan" = "LAN scannen";
 "discovery.scanning" = "Suche im Netzwerk...";
 "discovery.empty" = "Noch keine Geräte gefunden";
-"ssh_config.prompt.message" = "~/.ssh/config gefunden – gespeicherte SSH-Hosts importieren und beim Hinzufügen vorausfüllen?";
+"ssh_config.prompt.message" = "~/.ssh/config gefunden. Gespeicherte SSH-Hosts importieren und beim Hinzufügen vorausfüllen?";
 "ssh_config.prompt.allow" = "Importieren";
 "ssh_config.prompt.decline" = "Nicht jetzt";
 "docker.all_containers" = "Alle Container";

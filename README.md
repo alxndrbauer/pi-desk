@@ -4,52 +4,52 @@
 
 <h1 align="center">Pi-Desk</h1>
 
-**Pi-Desk** is an open-source, local-first, cross-platform native management suite for Raspberry Pi and Linux servers — powered by a shared **Rust core** (`pidesk-core`), **UniFFI**, and native UIs for **macOS** (SwiftUI + `MenuBarExtra`) and **Android** (Jetpack Compose Material 3).
+Pi-Desk is an open-source, local-first management suite for Raspberry Pi and Linux servers. It combines a shared Rust core (`pidesk-core`) and UniFFI bindings with native apps for macOS (SwiftUI and `MenuBarExtra`) and Android (Jetpack Compose Material 3).
 
 ## Features
 
-### Core & Agentless SSH
-- **Live System Telemetry**: Total & per-core CPU, load averages, RAM/Swap, disk usage, auto-scaled network I/O, SoC temperature, and Raspberry Pi `vcgencmd get_throttled` decoding.
-- **Process Manager**: Filterable, sortable process list with `SIGTERM` / `SIGKILL` confirmation.
-- **Docker & Logs**: Live container stats (CPU, RAM + limit, Net I/O, Block I/O, PIDs), health/restart/OOM badges, Start/Stop/Restart, on-demand `docker inspect` details (masked env vars, mounts, networks, ports), and live `docker logs -f` streaming.
-- **`systemd` Service Manager**: Filterable unit list (`Active`, `Failed`, `Inactive`), Start/Stop/Restart/Reload/Enable/Disable with on-demand `sudo`, and `journalctl` log viewer.
-- **Interactive SSH Terminal**: Real `xterm-256color` PTY shell over `russh` with quick Pi command chips.
-- **Remote File Browser (SFTP/SSH)**: Browse directories, preview/edit text files, upload/download, create folders, and delete entries.
-- **40-Pin GPIO Inspector & Control**: Visual 2×20 Raspberry Pi header layout (`pinctrl` / `raspi-gpio`) with `HIGH`/`LOW`/`IN`/`OUT` pin control.
-- **LAN Auto-Discovery & SSH Config**: mDNS/Bonjour + active port-22 LAN scanner deduplicated by IPv4, opt-in `~/.ssh/config` import (with `Host *` inheritance), `IdentitiesOnly`-scoped `ssh-agent`, `known_hosts` + strict TOFU verification, and Keychain/Keystore secret storage.
-- **Encrypted Host Transfer**: AES-256-GCM + PBKDF2-HMAC-SHA256 QR/URI host profile export & import between macOS and Android (zero secrets exported).
-- **Optional Rust Pi-Agent (`pidesk-agent`)**: Lightweight daemon storing persistent 7-day metric history (`history.jsonl`) and evaluating CPU/temperature/RAM threshold alerts.
-- **Built-in Demo Pi 5 Simulator**: Test every feature without hardware.
+### Core and Agentless SSH
+- Live system telemetry with total and per-core CPU load, load averages, RAM/Swap, disk usage, auto-scaled network I/O, SoC temperature, and Raspberry Pi `vcgencmd get_throttled` decoding.
+- Filterable and sortable process list with `SIGTERM` and `SIGKILL` confirmation.
+- Docker container stats (CPU, RAM with limits, Net I/O, Block I/O, PIDs), health/restart/OOM badges, Start/Stop/Restart actions, on-demand `docker inspect` details with masked env vars, and live `docker logs -f` streaming.
+- `systemd` service manager with status filters (`Active`, `Failed`, `Inactive`), Start/Stop/Restart/Reload/Enable/Disable via on-demand `sudo`, and a `journalctl` log viewer.
+- Interactive `xterm-256color` SSH PTY shell over `russh` with quick Pi command chips.
+- Remote SFTP/SSH file browser to inspect directories, edit text files, upload or download files, create folders, and delete entries.
+- Visual 40-pin (2x20) Raspberry Pi GPIO header inspector and control (`pinctrl` / `raspi-gpio`) for `HIGH`, `LOW`, `IN`, and `OUT` states.
+- LAN auto-discovery via mDNS/Bonjour and port-22 scanning deduplicated by IPv4, opt-in `~/.ssh/config` import with `Host *` inheritance, `IdentitiesOnly`-scoped `ssh-agent`, `known_hosts` + strict TOFU verification, and Keychain/Keystore secret storage.
+- Encrypted QR/URI host profile transfer between macOS and Android using AES-256-GCM and PBKDF2-HMAC-SHA256 (passwords and keys are never exported).
+- Optional Rust Pi-Agent (`pidesk-agent`) daemon for 7-day metric history (`history.jsonl`) and CPU/temperature/RAM threshold alerts.
+- Built-in Demo Pi 5 simulator to explore the app without hardware.
 
 ## Monorepo Structure
 
 ```text
 pi-desk/
 ├── crates/
-│   ├── pidesk-domain/   # Shared domain models & errors
+│   ├── pidesk-domain/   # Shared domain models and errors
 │   ├── pidesk-core/     # HostBackend trait, SSH, Demo-Pi, AgentBackend, parsers, crypto export
-│   ├── pidesk-ffi/      # UniFFI bindings (Swift & Kotlin)
-│   └── pidesk-agent/    # Optional Raspberry Pi telemetry & history daemon
+│   ├── pidesk-ffi/      # UniFFI bindings (Swift and Kotlin)
+│   └── pidesk-agent/    # Optional Raspberry Pi telemetry and history daemon
 ├── apps/
 │   ├── macos/           # Native SwiftUI app + MenuBarExtra (SwiftPM)
 │   ├── android/         # Native Jetpack Compose Material 3 app (Gradle)
 │   ├── linux/           # Planned (v3+)
 │   └── ios/             # Planned (v3+)
-├── deploy/              # Sample hardened systemd unit for pidesk-agent
-├── scripts/             # Build scripts for macOS/Android FFI & .app bundle
-├── website/             # Bilingual GitHub Pages product landing page
-└── docs/                # Architecture documentation
+├── deploy/              # Sample systemd unit and installer for pidesk-agent
+├── scripts/             # Build scripts for macOS/Android FFI, icons, and .app bundle
+├── website/             # Bilingual GitHub Pages product site
+└── docs/                # Architecture and release guides
 ```
 
 ## Quick Start
 
-### 1. Rust Workspace Tests & Lints
+### 1. Rust Workspace Tests and Lints
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked
 ```
 
-### 2. Build & Run macOS App
+### 2. Build and Run macOS App
 ```bash
 ./scripts/build-macos-app.sh
 open dist/Pi-Desk.app
@@ -58,18 +58,18 @@ open dist/Pi-Desk.app
 ### 3. Build Android App
 ```bash
 cd apps/android
-ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew testDebugUnitTest assembleDebug
+ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew testGithubDebugUnitTest assembleGithubDebug
 ```
-For wiring live Rust FFI into Android, see [`scripts/build-android-ffi.sh`](scripts/build-android-ffi.sh).
+See [`scripts/build-android-ffi.sh`](scripts/build-android-ffi.sh) for building native Rust `.so` libraries for Android.
 
 ### 4. Run Optional Pi-Agent (on Raspberry Pi or `--demo`)
 ```bash
 PIDESK_AGENT_TOKEN="change-me-to-a-long-random-token" \
   cargo run -p pidesk-agent -- --demo --bind 127.0.0.1:9443
 ```
-See [`deploy/pidesk-agent.service`](deploy/pidesk-agent.service) for a hardened `systemd` deployment template.
+See [`deploy/pidesk-agent.service`](deploy/pidesk-agent.service) and [`deploy/install-pidesk-agent.sh`](deploy/install-pidesk-agent.sh) for `systemd` deployment.
 
-## Security & License
+## Security and License
 
 - Security details: [`SECURITY.md`](SECURITY.md)
 - Contributing guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)

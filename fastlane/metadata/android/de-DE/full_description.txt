@@ -1,12 +1,12 @@
-Pi-Desk ist eine Open-Source-App zur lokalen Verwaltung von Raspberry Pi und Linux-Servern – mit schnellem Rust-Core und nativer Jetpack-Compose-Oberfläche.
+Pi-Desk ist eine Open-Source-App zur lokalen Verwaltung von Raspberry Pi und Linux-Servern mit einem schnellen Rust-Core und nativer Jetpack-Compose-Oberfläche.
 
 Funktionen:
-- Live-Telemetrie: CPU (gesamt & pro Kern), Load, RAM/Swap, Speicher, Netzwerk, SoC-Temperatur und Raspberry Pi Throttling-Status.
+- Live-Telemetrie: CPU (gesamt und pro Kern), Load, RAM/Swap, Speicher, Netzwerk, SoC-Temperatur und Raspberry Pi Throttling-Status.
 - Prozessmanager mit Filterung, Sortierung und SIGTERM/SIGKILL.
 - Docker-Container-Metriken, Health-/OOM-Badges, Start/Stopp/Neustart, Details und Live-Logs.
 - systemd-Dienste verwalten und journalctl-Logs durchsuchen.
 - Interaktives SSH-Terminal, SFTP-Dateibrowser/-Editor und 40-Pin GPIO-Steuerung.
-- Automatische LAN-Erkennung und verschlüsselter QR-/URI-Host-Transfer (AES-256-GCM, ohne Passwörter/Keys).
+- Automatische LAN-Erkennung und verschlüsselter QR-/URI-Host-Transfer (AES-256-GCM, ohne Passwörter oder Keys).
 - Optionaler Pi-Agent für 7-Tage-Verlaufsdaten.
 
-Kein Cloud-Zwang, keine Telemetrie, kein Tracking.
+Alle Daten bleiben lokal auf deinen Geräten, ohne Cloud und ohne Tracking.
