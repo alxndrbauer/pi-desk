@@ -38,7 +38,7 @@ jobs:
 
       - name: Build & Sign macOS App Bundle
         env:
-          PIDESK_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+          PIDESK_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.1' }}
           PIDESK_BUILD_NUMBER: ${{ github.run_number }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
@@ -94,7 +94,7 @@ jobs:
           ./scripts/build-android-ffi.sh
       - name: Build Android Release APK
         env:
-          RAW_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+          RAW_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.1' }}
           RUN_NUMBER: ${{ github.run_number }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -175,4 +175,15 @@ jobs:
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: release-assets/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          body: |
+            Public Beta release of Pi-Desk. Core features work for daily Raspberry Pi management, while UI details and packaging are still settling.
+
+            See [CHANGELOG.md](https://github.com/alxndrbauer/pi-desk/blob/main/CHANGELOG.md) for the full list of changes.
+
+            ### Downloads and Verification
+            - macOS (`Pi-Desk-macOS-universal.zip`): Ad-hoc signed universal app. If macOS Gatekeeper blocks the first launch, run `xattr -cr /Applications/Pi-Desk.app` or allow it in System Settings under Privacy & Security.
+            - Android (`app-github-release.apk`): Signed with SHA-256 certificate fingerprint `a665cf98b52cd9f6a126a1f119a5d89b49d219b852a6a94e5d5041816a0eaf23`.
+            - Optional Pi-Agent (`pidesk-agent-linux-*.tar.gz`): Install on your Raspberry Pi with `install-pidesk-agent.sh`.
+            - Checksums and SLSA provenance: Verify downloads against `SHA256SUMS.txt` or with `gh attestation verify <asset> --owner alxndrbauer`.

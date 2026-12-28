@@ -1,5 +1,5 @@
-Erstes Release von Pi-Desk:
-- Live-Telemetrie für Raspberry Pi & Linux
-- Prozessmanager, Docker & Live-Logs, systemd & journalctl
+Erste öffentliche Beta (v0.1.0-beta.1) von Pi-Desk:
+- Live-Telemetrie für Raspberry Pi & Linux per SSH
+- Prozessmanager, Docker-Diagramme & Live-Logs, systemd & journalctl
 - SSH-Terminal, SFTP-Dateibrowser, 40-Pin GPIO-Steuerung
-- LAN-Erkennung und verschlüsselter QR-/URI-Host-Transfer
+- LAN-Erkennung, TOFU-Host-Prüfung und verschlüsselter QR-/URI-Host-Transfer

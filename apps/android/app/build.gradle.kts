@@ -12,7 +12,7 @@ android {
     }
   }
 
-  val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0"
+  val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0-beta.1"
   val pideskVersionCode = (findProperty("pideskVersionCode") as String?)?.toIntOrNull() ?: 1
 
   defaultConfig {
