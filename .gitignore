@@ -1,6 +1,5 @@
 # Rust
 target/
-Cargo.lock
 
 # macOS SwiftPM & generated UniFFI artifacts
 apps/macos/.build/

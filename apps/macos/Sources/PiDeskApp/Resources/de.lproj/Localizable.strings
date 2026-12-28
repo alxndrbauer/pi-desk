@@ -98,5 +98,10 @@
 "empty.subtitle" = "Füge deinen Raspberry Pi oder Linux-Server per SSH hinzu, importiere deine ~/.ssh/config oder teste Pi-Desk im Demo-Modus.";
 "empty.no_hosts_sidebar" = "Noch keine Hosts gespeichert";
 "action.try_demo" = "Demo-Pi testen";
+"update.available" = "Neue Version v%@ verfügbar";
+"update.open_release" = "Release öffnen";
+"update.dismiss" = "Später";
+"update.disable" = "Aus";
+"update.check_now" = "Updates prüfen";
 
 

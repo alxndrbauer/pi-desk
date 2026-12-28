@@ -138,6 +138,39 @@ struct MainDashboardView: View {
                     .fill(PiPalette.border)
                     .frame(height: 1)
 
+                if let update = appState.availableUpdate {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        Text(String(format: L("update.available"), update.version))
+                            .font(.callout)
+                        Spacer()
+                        Button(L("update.open_release")) {
+                            NSWorkspace.shared.open(update.url)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        Button(L("update.dismiss")) {
+                            appState.dismissAvailableUpdate()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Button(L("update.disable")) {
+                            appState.setUpdateCheckEnabled(false)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor.opacity(0.08))
+
+                    Rectangle()
+                        .fill(PiPalette.border)
+                        .frame(height: 1)
+                }
+
                 if appState.showSshConfigPrompt {
                     HStack(spacing: 10) {
                         Image(systemName: "key.fill")

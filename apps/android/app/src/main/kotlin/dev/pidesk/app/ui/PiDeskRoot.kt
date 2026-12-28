@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -198,6 +199,36 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            state.availableUpdate?.let { update ->
+                val uriHandler = LocalUriHandler.current
+                Surface(
+                    color = PiBlue.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_available, update.version),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { uriHandler.openUri(update.url) }) {
+                            Text(stringResource(R.string.update_open))
+                        }
+                        TextButton(onClick = vm::dismissAvailableUpdate) {
+                            Text(stringResource(R.string.update_dismiss))
+                        }
+                        TextButton(onClick = vm::disableUpdateChecks) {
+                            Text(stringResource(R.string.update_disable))
+                        }
+                    }
+                }
+            }
 
             state.errorMessage?.let { msg ->
                 Surface(

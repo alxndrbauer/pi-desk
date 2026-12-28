@@ -1,0 +1,5 @@
+Initial release of Pi-Desk:
+- Live Raspberry Pi & Linux telemetry
+- Process manager, Docker & live logs, systemd & journalctl
+- Interactive SSH terminal, SFTP file browser, 40-pin GPIO control
+- mDNS/LAN discovery and encrypted QR/URI host transfer

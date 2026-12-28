@@ -108,6 +108,19 @@ struct MenuBarPopoverView: View {
                     appState.triggerSystemAction(.reboot)
                 }
             }
+
+            HStack {
+                Text("v\(UpdateChecker.currentVersion)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button(L("update.check_now")) {
+                    appState.checkForUpdates(manual: true)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
         }
         .padding(14)
         .frame(width: 300)

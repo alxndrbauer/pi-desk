@@ -7,18 +7,52 @@ plugins {
 android {
   namespace = "dev.pidesk.app"
   compileSdk = 37
+
+  val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0"
+  val pideskVersionCode = (findProperty("pideskVersionCode") as String?)?.toIntOrNull() ?: 1
+
   defaultConfig {
     applicationId = "dev.pidesk.app"
     minSdk = 26
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = pideskVersionCode
+    versionName = pideskVersion
+  }
+
+  dependenciesInfo {
+    includeInApk = false
+    includeInBundle = false
+  }
+
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("github") {
+      dimension = "distribution"
+      buildConfigField("Boolean", "ENABLE_UPDATE_CHECK", "true")
+    }
+    create("fdroid") {
+      dimension = "distribution"
+      buildConfigField("Boolean", "ENABLE_UPDATE_CHECK", "false")
+    }
+  }
+
+  signingConfigs {
+    val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+    if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+      create("release") {
+        storeFile = file(ksPath)
+        storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+        keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+        keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+      }
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      signingConfigs.findByName("release")?.let { signingConfig = it }
     }
   }
   compileOptions {
@@ -28,7 +62,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 

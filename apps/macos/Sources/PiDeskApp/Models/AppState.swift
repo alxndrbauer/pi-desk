@@ -167,6 +167,8 @@ final class AppState {
     var themePreference: ThemePreference = ThemePreference(
         rawValue: UserDefaults.standard.string(forKey: "pidesk.theme") ?? "system"
     ) ?? .system
+    var availableUpdate: AvailableUpdate?
+    var updateCheckEnabled: Bool = UserDefaults.standard.object(forKey: "pidesk.updateCheckEnabled") as? Bool ?? true
 
     let bonjour = BonjourDiscoveryService()
 
@@ -194,6 +196,38 @@ final class AppState {
         bonjour.start()
         if selectedHostId != nil {
             connectSelectedHost()
+        }
+        if updateCheckEnabled {
+            checkForUpdates(manual: false)
+        }
+    }
+
+    func checkForUpdates(manual: Bool) {
+        Task {
+            let latest = await UpdateChecker.checkLatest()
+            let dismissed = UserDefaults.standard.string(forKey: "pidesk.dismissedUpdateVersion")
+            if let latest, manual || latest.version != dismissed {
+                self.availableUpdate = latest
+            } else if manual {
+                self.availableUpdate = nil
+            }
+        }
+    }
+
+    func dismissAvailableUpdate() {
+        if let version = availableUpdate?.version {
+            UserDefaults.standard.set(version, forKey: "pidesk.dismissedUpdateVersion")
+        }
+        availableUpdate = nil
+    }
+
+    func setUpdateCheckEnabled(_ enabled: Bool) {
+        updateCheckEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "pidesk.updateCheckEnabled")
+        if !enabled {
+            availableUpdate = nil
+        } else {
+            checkForUpdates(manual: true)
         }
     }
 

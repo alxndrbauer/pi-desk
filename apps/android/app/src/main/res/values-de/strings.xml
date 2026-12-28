@@ -69,4 +69,8 @@
     <string name="empty_title">Noch kein Host verbunden</string>
     <string name="empty_subtitle">Füge deinen Raspberry Pi oder Linux-Server per SSH hinzu oder teste Pi-Desk im Demo-Modus.</string>
     <string name="action_try_demo">Demo-Pi testen</string>
+    <string name="update_available">Version v%1$s verfügbar</string>
+    <string name="update_open">Öffnen</string>
+    <string name="update_dismiss">Später</string>
+    <string name="update_disable">Aus</string>
 </resources>

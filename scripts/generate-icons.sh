@@ -168,8 +168,10 @@ for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
   rsvg-convert -w "$px" -h "$px" "$ROUND_SVG" -o "$dir/ic_launcher_round.png"
 done
 
-mkdir -p "$ROOT_DIR/assets/icons/android"
+mkdir -p "$ROOT_DIR/assets/icons/android" "$ROOT_DIR/fastlane/metadata/android/en-US/images"
 rsvg-convert -w 512 -h 512 "$FULLBLEED_SRC" -o "$ROOT_DIR/assets/icons/android/playstore-icon-512.png"
+cp "$ROOT_DIR/assets/icons/android/playstore-icon-512.png" "$ROOT_DIR/fastlane/metadata/android/en-US/images/icon.png"
+rsvg-convert -w 1024 -h 500 "$SOCIAL_SRC" -o "$ROOT_DIR/fastlane/metadata/android/en-US/images/featureGraphic.png"
 
 echo "==> Generating Linux hicolor icons..."
 for sz in 16 24 32 48 64 128 256 512; do

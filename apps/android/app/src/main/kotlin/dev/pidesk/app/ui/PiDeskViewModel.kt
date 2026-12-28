@@ -4,12 +4,15 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.pidesk.app.BuildConfig
+import dev.pidesk.app.data.AvailableUpdate
 import dev.pidesk.app.data.DemoHostSession
 import dev.pidesk.app.data.HostExportCrypto
 import dev.pidesk.app.data.HostSession
 import dev.pidesk.app.data.HostStore
 import dev.pidesk.app.data.MdnsDiscoveryManager
 import dev.pidesk.app.data.SecretStore
+import dev.pidesk.app.data.UpdateChecker
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
 import dev.pidesk.app.model.ContainerAction
@@ -66,6 +69,8 @@ data class PiDeskUiState(
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val availableUpdate: AvailableUpdate? = null,
+    val updateCheckEnabled: Boolean = true,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
@@ -83,7 +88,8 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 selectedHostId = initialHosts.firstOrNull()?.id,
                 themeMode = runCatching {
                     ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
-                }.getOrDefault(ThemeMode.SYSTEM)
+                }.getOrDefault(ThemeMode.SYSTEM),
+                updateCheckEnabled = BuildConfig.ENABLE_UPDATE_CHECK && prefs.getBoolean("update_check_enabled", true)
             )
         }
     )
@@ -106,6 +112,32 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
         scanLan()
         connectSelectedHost()
+        if (BuildConfig.ENABLE_UPDATE_CHECK && _uiState.value.updateCheckEnabled) {
+            checkForUpdates()
+        }
+    }
+
+    fun checkForUpdates() {
+        if (!BuildConfig.ENABLE_UPDATE_CHECK) return
+        viewModelScope.launch {
+            val latest = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME) ?: return@launch
+            val dismissed = prefs.getString("dismissed_update_version", null)
+            if (latest.version != dismissed) {
+                _uiState.update { it.copy(availableUpdate = latest) }
+            }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        _uiState.value.availableUpdate?.let {
+            prefs.edit().putString("dismissed_update_version", it.version).apply()
+        }
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun disableUpdateChecks() {
+        prefs.edit().putBoolean("update_check_enabled", false).apply()
+        _uiState.update { it.copy(updateCheckEnabled = false, availableUpdate = null) }
     }
 
     fun scanLan() {

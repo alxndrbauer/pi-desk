@@ -1,0 +1,12 @@
+Pi-Desk is an open-source, local-first management suite for Raspberry Pi and Linux servers powered by a shared Rust core and native Jetpack Compose UI.
+
+Features:
+- Live system telemetry: CPU (total & per-core), load averages, RAM/Swap, disk usage, network I/O, SoC temperature, and Raspberry Pi throttling status.
+- Process manager with filtering, sorting, and SIGTERM/SIGKILL actions.
+- Docker container stats, health/OOM badges, Start/Stop/Restart, masked inspect details, and live log streaming.
+- systemd service management and journalctl log viewer.
+- Interactive SSH terminal, SFTP file browser/editor, and 40-pin Raspberry Pi GPIO inspector & control.
+- LAN auto-discovery (mDNS + SSH port scan) and encrypted QR/URI host profile transfer (AES-256-GCM + PBKDF2-HMAC-SHA256, zero secrets exported).
+- Optional lightweight Pi-Agent daemon for 7-day metric history.
+
+Zero cloud relay, zero telemetry, zero tracking.
