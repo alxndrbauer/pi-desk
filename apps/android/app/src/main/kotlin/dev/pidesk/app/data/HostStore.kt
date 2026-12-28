@@ -19,8 +19,8 @@ class HostStore(context: Context) {
     )
 
     fun loadHosts(): List<HostProfile> {
-        val raw = prefs.getString(key, null) ?: return listOf(defaultDemoHost)
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return listOf(defaultDemoHost)
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val list = mutableListOf<HostProfile>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -42,8 +42,12 @@ class HostStore(context: Context) {
                 saveSudoPassword = obj.optBoolean("saveSudoPassword", false)
             )
         }
-        if (list.none { it.id == defaultDemoHost.id }) {
-            list.add(0, defaultDemoHost)
+        if (!prefs.getBoolean("migrated_demo_removal", false)) {
+            val removed = list.removeAll { it.id == defaultDemoHost.id }
+            if (removed) {
+                saveHosts(list)
+            }
+            prefs.edit().putBoolean("migrated_demo_removal", true).apply()
         }
         return list
     }

@@ -41,15 +41,8 @@ enum class ToolsSubTab { TERMINAL, FILES, GPIO }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 data class PiDeskUiState(
-    val hosts: List<HostProfile> = listOf(
-        HostProfile(
-            id = "demo-pi5",
-            name = "Demo Pi 5 (Homelab)",
-            hostname = "pi5-homelab.local",
-            mode = ConnectionMode.DEMO
-        )
-    ),
-    val selectedHostId: String = "demo-pi5",
+    val hosts: List<HostProfile> = emptyList(),
+    val selectedHostId: String? = null,
     val activeTab: NavTab = NavTab.OVERVIEW,
     val metrics: SystemMetrics? = null,
     val history: List<SystemMetrics> = emptyList(),
@@ -83,12 +76,16 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private val hostStore = HostStore(application)
     private val secretStore = SecretStore(application)
     private val _uiState = MutableStateFlow(
-        PiDeskUiState(
-            hosts = hostStore.loadHosts(),
-            themeMode = runCatching {
-                ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
-            }.getOrDefault(ThemeMode.SYSTEM)
-        )
+        run {
+            val initialHosts = hostStore.loadHosts()
+            PiDeskUiState(
+                hosts = initialHosts,
+                selectedHostId = initialHosts.firstOrNull()?.id,
+                themeMode = runCatching {
+                    ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+                }.getOrDefault(ThemeMode.SYSTEM)
+            )
+        }
     )
     val uiState: StateFlow<PiDeskUiState> = _uiState.asStateFlow()
 
@@ -155,7 +152,12 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (added > 0) {
             hostStore.saveHosts(next)
-            _uiState.update { it.copy(hosts = next) }
+            val needsSelect = _uiState.value.selectedHostId == null
+            val nextId = if (needsSelect) next.firstOrNull()?.id else _uiState.value.selectedHostId
+            _uiState.update { it.copy(hosts = next, selectedHostId = nextId) }
+            if (needsSelect) {
+                connectSelectedHost()
+            }
         }
         added
     }
@@ -185,13 +187,25 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         connectSelectedHost()
     }
 
+    fun addDemoHost() {
+        val current = _uiState.value.hosts
+        val demo = hostStore.defaultDemoHost
+        val nextHosts = if (current.any { it.id == demo.id }) current else current + demo
+        if (nextHosts !== current) {
+            hostStore.saveHosts(nextHosts)
+        }
+        prevContainerCounters.clear()
+        _uiState.update { it.copy(hosts = nextHosts, selectedHostId = demo.id, metrics = null, history = emptyList(), containerHistory = emptyMap()) }
+        connectSelectedHost()
+    }
+
     fun removeHost(id: String) {
-        if (id == hostStore.defaultDemoHost.id) return
+        val prevSelected = _uiState.value.selectedHostId
         val nextHosts = _uiState.value.hosts.filterNot { it.id == id }
         hostStore.saveHosts(nextHosts)
-        val nextSelected = if (_uiState.value.selectedHostId == id) hostStore.defaultDemoHost.id else _uiState.value.selectedHostId
+        val nextSelected = if (prevSelected == id) nextHosts.firstOrNull()?.id else prevSelected
         _uiState.update { it.copy(hosts = nextHosts, selectedHostId = nextSelected) }
-        if (nextSelected != _uiState.value.selectedHostId || session == null) {
+        if (nextSelected != prevSelected || session == null) {
             connectSelectedHost()
         }
     }
@@ -401,7 +415,33 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private fun connectSelectedHost() {
         pollJob?.cancel()
         logStreamJob?.cancel()
-        val host = _uiState.value.selectedHost ?: return
+        val host = _uiState.value.selectedHost
+        if (host == null) {
+            session = null
+            _uiState.update {
+                it.copy(
+                    metrics = null,
+                    history = emptyList(),
+                    processes = emptyList(),
+                    containers = emptyList(),
+                    containerHistory = emptyMap(),
+                    selectedContainerId = null,
+                    selectedContainerDetails = null,
+                    containerLogs = emptyList(),
+                    services = emptyList(),
+                    selectedServiceUnit = null,
+                    serviceLogs = emptyList(),
+                    currentRemotePath = "~",
+                    fileEntries = emptyList(),
+                    selectedFileEntry = null,
+                    selectedFileText = null,
+                    gpioPins = emptyList(),
+                    terminalLines = emptyList(),
+                    errorMessage = null
+                )
+            }
+            return
+        }
         session = DemoHostSession(host.hostname)
         _uiState.update {
             it.copy(

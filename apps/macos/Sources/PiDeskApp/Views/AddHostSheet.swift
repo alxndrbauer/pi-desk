@@ -64,6 +64,14 @@ struct AddHostSheet: View {
             .formStyle(.grouped)
 
             HStack {
+                if !appState.hosts.contains(where: { $0.isDemo }) {
+                    Button(L("action.try_demo")) {
+                        appState.addDemoHost()
+                        dismiss()
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button(L("action.add_host")) {

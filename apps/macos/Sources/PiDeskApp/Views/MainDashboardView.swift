@@ -37,14 +37,22 @@ struct MainDashboardView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
 
-                            ForEach(appState.hosts) { host in
-                                SavedHostCard(
-                                    host: host,
-                                    isSelected: appState.selectedHostId == host.id,
-                                    metrics: appState.selectedHostId == host.id ? appState.currentMetrics : nil,
-                                    onSelect: { appState.selectHost(host.id) },
-                                    onDelete: { appState.removeHost(host.id) }
-                                )
+                            if appState.hosts.isEmpty {
+                                Text(L("empty.no_hosts_sidebar"))
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                            } else {
+                                ForEach(appState.hosts) { host in
+                                    SavedHostCard(
+                                        host: host,
+                                        isSelected: appState.selectedHostId == host.id,
+                                        metrics: appState.selectedHostId == host.id ? appState.currentMetrics : nil,
+                                        onSelect: { appState.selectHost(host.id) },
+                                        onDelete: { appState.removeHost(host.id) }
+                                    )
+                                }
                             }
                         }
 
@@ -175,21 +183,25 @@ struct MainDashboardView: View {
                 }
 
                 Group {
-                    switch appState.selectedSection {
-                    case .overview:
-                        OverviewView(appState: appState)
-                    case .processes:
-                        ProcessesView(appState: appState)
-                    case .docker:
-                        DockerView(appState: appState)
-                    case .services:
-                        ServicesView(appState: appState)
-                    case .files:
-                        FilesView(appState: appState)
-                    case .gpio:
-                        GpioView(appState: appState)
-                    case .terminal:
-                        TerminalView(appState: appState)
+                    if appState.selectedHost == nil {
+                        EmptyWorkspaceView(appState: appState)
+                    } else {
+                        switch appState.selectedSection {
+                        case .overview:
+                            OverviewView(appState: appState)
+                        case .processes:
+                            ProcessesView(appState: appState)
+                        case .docker:
+                            DockerView(appState: appState)
+                        case .services:
+                            ServicesView(appState: appState)
+                        case .files:
+                            FilesView(appState: appState)
+                        case .gpio:
+                            GpioView(appState: appState)
+                        case .terminal:
+                            TerminalView(appState: appState)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -340,9 +352,7 @@ private struct SavedHostCard: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if !host.isDemo {
-                Button(L("action.delete_host"), role: .destructive, action: onDelete)
-            }
+            Button(L("action.delete_host"), role: .destructive, action: onDelete)
         }
     }
 }
@@ -476,6 +486,7 @@ private struct WorkspaceTopBar: View {
                     .background(PiPalette.subSurface, in: Circle())
             }
             .buttonStyle(.plain)
+            .disabled(appState.selectedHost == nil)
             .help(L("action.reboot"))
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -507,6 +518,78 @@ private struct WorkspaceTopBar: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .background(PiPalette.topBar)
+    }
+}
+
+private struct EmptyWorkspaceView: View {
+    var appState: AppState
+
+    private var hasSshConfig: Bool {
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/config").path
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    var body: some View {
+        VStack {
+            PiCard(padding: 28) {
+                VStack(spacing: 16) {
+                    if let logoUrl = Bundle.module.url(forResource: "PiDeskLogo", withExtension: "png"),
+                       let nsImage = NSImage(contentsOf: logoUrl) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    } else {
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 40))
+                            .foregroundStyle(Color.accentColor)
+                    }
+
+                    VStack(spacing: 6) {
+                        Text(L("empty.title"))
+                            .font(.title3.weight(.semibold))
+                        Text(L("empty.subtitle"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 400)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            appState.prepareAddHost()
+                        } label: {
+                            Label(L("action.add_host"), systemImage: "plus.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+
+                        if hasSshConfig {
+                            Button {
+                                appState.importFromSshConfig()
+                            } label: {
+                                Label(L("action.import_ssh"), systemImage: "doc.text.magnifyingglass")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                        }
+                    }
+
+                    Button {
+                        appState.addDemoHost()
+                    } label: {
+                        Text(L("action.try_demo"))
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: 500)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 }
 

@@ -2,9 +2,11 @@ package dev.pidesk.app.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -143,8 +147,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     TextButton(onClick = { showHostSheet = true }) {
                         Text("Hosts (${state.hosts.size})", style = MaterialTheme.typography.labelMedium)
                     }
-                    IconButton(onClick = { confirmReboot = true }) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_reboot))
+                    if (state.selectedHost != null) {
+                        IconButton(onClick = { confirmReboot = true }) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_reboot))
+                        }
                     }
                 }
             )
@@ -219,7 +225,44 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                 }
             }
 
-            when (state.activeTab) {
+            if (state.selectedHost == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PiCard(contentPadding = 20.dp, modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.empty_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.empty_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = {
+                                    prefillName = ""
+                                    prefillHostname = ""
+                                    showAddHostDialog = true
+                                }) {
+                                    Text(stringResource(R.string.action_add_host))
+                                }
+                                OutlinedButton(onClick = vm::addDemoHost) {
+                                    Text(stringResource(R.string.action_try_demo))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else when (state.activeTab) {
                 NavTab.OVERVIEW -> OverviewScreen(
                     metrics = state.metrics,
                     history = state.history,
@@ -391,16 +434,26 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                     )
                                 }
                             }
-                            if (host.id != "demo-pi5") {
-                                IconButton(onClick = { vm.removeHost(host.id) }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = stringResource(R.string.action_delete_host),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                            IconButton(onClick = { vm.removeHost(host.id) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = stringResource(R.string.action_delete_host),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
+                    }
+                }
+
+                if (state.hosts.none { it.mode == ConnectionMode.DEMO }) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.addDemoHost()
+                            showHostSheet = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.action_try_demo))
                     }
                 }
 

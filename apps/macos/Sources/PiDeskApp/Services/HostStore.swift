@@ -106,10 +106,16 @@ enum HostStore {
     static func load() -> [SavedHost] {
         guard let data = try? Data(contentsOf: fileURL),
               var decoded = try? JSONDecoder().decode([SavedHost].self, from: data) else {
-            return [defaultDemoHost]
+            return []
         }
-        if !decoded.contains(where: { $0.id == defaultDemoHost.id }) {
-            decoded.insert(defaultDemoHost, at: 0)
+        let migrationKey = "pidesk.migratedDemoRemoval"
+        if !UserDefaults.standard.bool(forKey: migrationKey) {
+            let beforeCount = decoded.count
+            decoded.removeAll { $0.id == defaultDemoHost.id }
+            if decoded.count != beforeCount {
+                save(decoded)
+            }
+            UserDefaults.standard.set(true, forKey: migrationKey)
         }
         return decoded
     }

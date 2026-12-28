@@ -66,4 +66,7 @@
     <string name="files_save">Save</string>
     <string name="files_empty">Directory is empty</string>
     <string name="gpio_title">40-Pin GPIO Header</string>
+    <string name="empty_title">No Host Connected Yet</string>
+    <string name="empty_subtitle">Add your Raspberry Pi or Linux server over SSH, or explore Pi-Desk in Demo Mode.</string>
+    <string name="action_try_demo">Try Demo Pi</string>
 </resources>

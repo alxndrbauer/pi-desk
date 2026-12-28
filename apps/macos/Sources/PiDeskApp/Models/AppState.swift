@@ -119,7 +119,7 @@ struct HostKeyPrompt: Identifiable {
 final class AppState {
     var hosts: [SavedHost] = []
 
-    var selectedHostId: String = HostStore.defaultDemoHost.id
+    var selectedHostId: String? = nil
     var selectedSection: DashboardSection = .overview
 
     var currentMetrics: FfiSystemMetrics?
@@ -190,15 +190,25 @@ final class AppState {
         } else if perm == "unset" && FileManager.default.fileExists(atPath: sshConfigPath) {
             showSshConfigPrompt = true
         }
-        selectedHostId = hosts.first?.id ?? HostStore.defaultDemoHost.id
+        selectedHostId = hosts.first?.id
         bonjour.start()
-        connectSelectedHost()
+        if selectedHostId != nil {
+            connectSelectedHost()
+        }
     }
 
-    func selectHost(_ id: String) {
+    func selectHost(_ id: String?) {
         guard selectedHostId != id || session == nil else { return }
         selectedHostId = id
         connectSelectedHost()
+    }
+
+    func addDemoHost() {
+        if !hosts.contains(where: { $0.id == HostStore.defaultDemoHost.id }) {
+            hosts.append(HostStore.defaultDemoHost)
+            HostStore.save(hosts)
+        }
+        selectHost(HostStore.defaultDemoHost.id)
     }
 
     func cycleTheme() {
@@ -210,6 +220,7 @@ final class AppState {
         pollTask?.cancel()
         stopLogStream()
         closeTerminal()
+        session = nil
         lastError = nil
         currentMetrics = nil
         history = []
@@ -352,6 +363,9 @@ final class AppState {
         }
         if added > 0 {
             HostStore.save(hosts)
+            if selectedHostId == nil {
+                selectHost(hosts.first?.id)
+            }
         }
         return added
     }
@@ -383,7 +397,6 @@ final class AppState {
     }
 
     func removeHost(_ id: String) {
-        guard id != HostStore.defaultDemoHost.id else { return }
         hosts.removeAll { $0.id == id }
         HostStore.save(hosts)
         if id.hasPrefix("ssh-cfg-") {
@@ -395,7 +408,7 @@ final class AppState {
         KeychainStore.deleteSecret(for: "sudo:\(id)")
         KeychainStore.deleteSecret(for: "hostkey:\(id)")
         if selectedHostId == id {
-            selectHost(HostStore.defaultDemoHost.id)
+            selectHost(hosts.first?.id)
         }
     }
 
@@ -443,6 +456,9 @@ final class AppState {
         }
         if added > 0 {
             HostStore.save(hosts)
+            if selectedHostId == nil {
+                selectHost(hosts.first?.id)
+            }
         } else if !silent {
             lastError = "No new hosts found in ~/.ssh/config"
         }

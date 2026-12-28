@@ -94,5 +94,9 @@
 "export.generate" = "QR & URI erzeugen";
 "export.import_action" = "Hosts importieren";
 "export.copied" = "URI in Zwischenablage kopiert";
+"empty.title" = "Noch kein Host verbunden";
+"empty.subtitle" = "Füge deinen Raspberry Pi oder Linux-Server per SSH hinzu, importiere deine ~/.ssh/config oder teste Pi-Desk im Demo-Modus.";
+"empty.no_hosts_sidebar" = "Noch keine Hosts gespeichert";
+"action.try_demo" = "Demo-Pi testen";
 
 
