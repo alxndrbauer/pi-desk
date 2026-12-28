@@ -11,7 +11,7 @@ base64 = "0.22"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", features = ["hmac"] }
 pidesk-domain = { path = "../pidesk-domain" }
-rand = "0.8"
+rand = "0.10"
 russh = "0.67"
 serde.workspace = true
 serde_json.workspace = true
