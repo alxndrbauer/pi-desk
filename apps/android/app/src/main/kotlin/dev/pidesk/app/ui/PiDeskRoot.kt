@@ -1,5 +1,7 @@
 package dev.pidesk.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -246,9 +249,12 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
-                            maxLines = 2,
+                            maxLines = 5,
                             overflow = TextOverflow.Ellipsis
                         )
+                        TextButton(onClick = vm::retryConnect) {
+                            Text(stringResource(R.string.action_retry))
+                        }
                         TextButton(onClick = vm::clearError) {
                             Text("OK")
                         }
@@ -299,6 +305,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     history = state.history,
                     containers = state.containers,
                     processes = state.processes,
+                    isConnecting = state.isConnecting,
+                    hostname = state.selectedHost?.hostname,
+                    errorMessage = state.errorMessage,
+                    onRetry = vm::retryConnect,
                     onNavigateTab = vm::selectTab
                 )
                 NavTab.PROCESSES -> ProcessesScreen(state.processes, vm::killProcess)
@@ -544,7 +554,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                 .fillMaxWidth()
                                 .clickable {
                                     prefillName = found.name
-                                    prefillHostname = found.hostname
+                                    prefillHostname = found.ip ?: found.hostname
                                     showAddHostDialog = true
                                 }
                         ) {
@@ -583,18 +593,40 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     }
 
     if (showAddHostDialog) {
+        val context = LocalContext.current
         var name by remember(prefillName) { mutableStateOf(prefillName) }
         var hostname by remember(prefillHostname) { mutableStateOf(prefillHostname) }
         var portText by remember { mutableStateOf("22") }
         var username by remember { mutableStateOf("pi") }
-        var usePassword by remember { mutableStateOf(false) }
+        var usePassword by remember { mutableStateOf(true) }
         var secret by remember { mutableStateOf("") }
+        var privateKeyPem by remember { mutableStateOf("") }
+        var keyFileName by remember { mutableStateOf<String?>(null) }
+
+        val keyPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                val content = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (!content.isNullOrBlank()) {
+                    privateKeyPem = content
+                    keyFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "SSH Key"
+                }
+            }
+        }
+
+        val canSubmit = hostname.isNotBlank() && (usePassword || privateKeyPem.isNotBlank())
 
         AlertDialog(
             onDismissRequest = { showAddHostDialog = false },
             title = { Text(stringResource(R.string.action_add_host)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
                     OutlinedTextField(value = hostname, onValueChange = { hostname = it }, label = { Text("Hostname / IP") }, singleLine = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -615,15 +647,41 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = !usePassword,
-                            onClick = { usePassword = false },
-                            label = { Text("SSH Key") }
-                        )
-                        FilterChip(
                             selected = usePassword,
                             onClick = { usePassword = true },
                             label = { Text("Password") }
                         )
+                        FilterChip(
+                            selected = !usePassword,
+                            onClick = { usePassword = false },
+                            label = { Text("SSH Key") }
+                        )
+                    }
+                    if (!usePassword) {
+                        OutlinedButton(
+                            onClick = { keyPickerLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                keyFileName?.let { stringResource(R.string.ssh_key_loaded, it) }
+                                    ?: stringResource(R.string.action_select_key_file)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = privateKeyPem,
+                            onValueChange = { privateKeyPem = it },
+                            label = { Text(stringResource(R.string.ssh_key_placeholder)) },
+                            minLines = 3,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                        )
+                        if (privateKeyPem.isBlank()) {
+                            Text(
+                                text = stringResource(R.string.ssh_key_required),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = secret,
@@ -636,11 +694,20 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
             },
             confirmButton = {
                 TextButton(
+                    enabled = canSubmit,
                     onClick = {
-                        if (hostname.isNotBlank()) {
+                        if (canSubmit) {
                             val parsedPort = portText.toIntOrNull() ?: 22
                             val auth = if (usePassword) AuthKind.PASSWORD else AuthKind.SSH_KEY
-                            vm.addHost(name.trim(), hostname.trim(), parsedPort, username.trim(), auth, secret)
+                            vm.addHost(
+                                name = name.trim(),
+                                hostname = hostname.trim(),
+                                port = parsedPort,
+                                username = username.trim(),
+                                authKind = auth,
+                                secret = secret,
+                                privateKeyPem = if (usePassword) "" else privateKeyPem
+                            )
                             showAddHostDialog = false
                             showHostSheet = false
                         }

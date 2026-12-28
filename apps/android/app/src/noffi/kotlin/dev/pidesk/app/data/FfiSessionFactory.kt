@@ -1,11 +1,14 @@
 package dev.pidesk.app.data
 
 import dev.pidesk.app.model.HostProfile
+import java.io.File
 
 object FfiSessionFactory {
-    fun connectSsh(
+    suspend fun connectSsh(
         profile: HostProfile,
         secret: String?,
-        expectedFingerprint: String?
+        privateKeyPem: String?,
+        expectedFingerprint: String?,
+        cacheDir: File
     ): SshConnectResult = SshConnectResult.NativeLibsMissing
 }

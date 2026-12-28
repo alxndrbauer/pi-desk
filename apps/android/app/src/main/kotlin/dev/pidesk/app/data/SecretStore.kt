@@ -43,6 +43,10 @@ class SecretStore(context: Context) {
         prefs.edit().putString(account, payload).apply()
     }
 
+    fun deleteSecret(account: String) {
+        prefs.edit().remove(account).apply()
+    }
+
     fun loadSecret(account: String): String? = runCatching {
         val payload = prefs.getString(account, null) ?: return null
         val parts = payload.split(":")

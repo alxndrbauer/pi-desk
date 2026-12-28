@@ -23,6 +23,9 @@ import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
 import dev.pidesk.app.model.ThrottlingStatus
+import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -47,16 +50,52 @@ import uniffi.pidesk_ffi.FfiTerminalSession
 import uniffi.pidesk_ffi.PiDeskSession
 
 object FfiSessionFactory {
-    fun connectSsh(
+    suspend fun connectSsh(
         profile: HostProfile,
         secret: String?,
-        expectedFingerprint: String?
-    ): SshConnectResult {
-        return try {
+        privateKeyPem: String?,
+        expectedFingerprint: String?,
+        cacheDir: File
+    ): SshConnectResult = withContext(Dispatchers.IO) {
+        var tempKeyFile: File? = null
+        try {
+            val resolvedHost = if (profile.hostname.endsWith(".local", ignoreCase = true)) {
+                runCatching {
+                    InetAddress.getAllByName(profile.hostname)
+                        .firstOrNull { it is Inet4Address }
+                        ?.hostAddress
+                }.getOrNull() ?: profile.hostname
+            } else {
+                profile.hostname
+            }
+
+            val authMethod = when (profile.authKind) {
+                AuthKind.SSH_KEY -> {
+                    val pem = privateKeyPem?.trim()
+                    if (pem.isNullOrEmpty()) {
+                        return@withContext SshConnectResult.Failed(
+                            "No SSH private key saved for this host. Add a private key or use Password authentication."
+                        )
+                    }
+                    val keyFile = File.createTempFile("pidesk_key_", ".pem", cacheDir)
+                    keyFile.setReadable(false, false)
+                    keyFile.setWritable(false, false)
+                    keyFile.setReadable(true, true)
+                    keyFile.setWritable(true, true)
+                    keyFile.writeText(pem + "\n", Charsets.UTF_8)
+                    tempKeyFile = keyFile
+                    FfiAuthMethod.SshKey(
+                        keyPath = keyFile.absolutePath,
+                        hasPassphrase = !secret.isNullOrEmpty()
+                    )
+                }
+                AuthKind.PASSWORD -> FfiAuthMethod.Password
+            }
+
             val ffiProfile = FfiHostProfile(
                 id = profile.id,
                 name = profile.name,
-                hostname = profile.hostname,
+                hostname = resolvedHost,
                 port = profile.port.toUShort(),
                 username = profile.username,
                 mode = when (profile.mode) {
@@ -64,13 +103,7 @@ object FfiSessionFactory {
                     ConnectionMode.AGENT -> FfiConnectionMode.AGENT
                     ConnectionMode.DEMO -> FfiConnectionMode.DEMO
                 },
-                authMethod = when (profile.authKind) {
-                    AuthKind.SSH_KEY -> FfiAuthMethod.SshKey(
-                        keyPath = null,
-                        hasPassphrase = !secret.isNullOrEmpty()
-                    )
-                    AuthKind.PASSWORD -> FfiAuthMethod.Password
-                },
+                authMethod = authMethod,
                 saveSudoPassword = profile.saveSudoPassword
             )
             val session = PiDeskSession.newSsh(
@@ -85,6 +118,8 @@ object FfiSessionFactory {
             SshConnectResult.HostKeyChanged(e.expectedFingerprint, e.actualFingerprint, e.algorithm)
         } catch (e: Throwable) {
             SshConnectResult.Failed(e.message ?: "SSH connection failed")
+        } finally {
+            tempKeyFile?.delete()
         }
     }
 }

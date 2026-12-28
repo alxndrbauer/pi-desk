@@ -75,4 +75,10 @@
     <string name="tofu_unknown_title">Verify SSH Host Key</string>
     <string name="tofu_changed_title">Warning: SSH Host Key Changed!</string>
     <string name="tofu_trust">Trust &amp; Connect</string>
+    <string name="action_retry">Retry</string>
+    <string name="status_connecting">Connecting to %1$s…</string>
+    <string name="action_select_key_file">Select Private Key File</string>
+    <string name="ssh_key_loaded">Key loaded: %1$s</string>
+    <string name="ssh_key_placeholder">Paste private key (PEM / OpenSSH)</string>
+    <string name="ssh_key_required">Select or paste your SSH private key above.</string>
 </resources>

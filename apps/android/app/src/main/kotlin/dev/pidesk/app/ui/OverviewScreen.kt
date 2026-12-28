@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,15 +56,33 @@ fun OverviewScreen(
     history: List<SystemMetrics>,
     containers: List<DockerContainer> = emptyList(),
     processes: List<ProcessInfo> = emptyList(),
+    isConnecting: Boolean = false,
+    hostname: String? = null,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
     onNavigateTab: (NavTab) -> Unit = {}
 ) {
     if (metrics == null) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Waiting for telemetry…", style = MaterialTheme.typography.bodyLarge)
+            if (isConnecting) {
+                CircularProgressIndicator()
+                Text(
+                    text = stringResource(R.string.status_connecting, hostname ?: "Host"),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            } else {
+                Text(
+                    text = errorMessage ?: "Waiting for telemetry…",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Button(onClick = onRetry) {
+                    Text(stringResource(R.string.action_retry))
+                }
+            }
         }
         return
     }

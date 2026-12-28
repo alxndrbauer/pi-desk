@@ -18,7 +18,7 @@ use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
 use russh::ChannelMsg;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, Mutex};
 
 /// Batched single-roundtrip shell probe to collect all telemetry over SSH.
@@ -446,9 +446,19 @@ impl HostBackend for SshBackend {
             known_hosts_changed_line: known_hosts_changed_line.clone(),
         };
 
-        let mut handle = match client::connect(config, addr, handler).await {
-            Ok(h) => h,
-            Err(e) => {
+        let mut handle = match tokio::time::timeout(
+            Duration::from_secs(12),
+            client::connect(config, addr, handler),
+        )
+        .await
+        {
+            Err(_) => {
+                return Err(PiDeskError::ConnectionFailed(
+                    "SSH connection timed out after 12s".into(),
+                ));
+            }
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
                 if let Some((fp, algo)) = observed.lock().await.clone() {
                     if let Some(line) = *known_hosts_changed_line.lock().await {
                         return Err(PiDeskError::HostKeyChanged {

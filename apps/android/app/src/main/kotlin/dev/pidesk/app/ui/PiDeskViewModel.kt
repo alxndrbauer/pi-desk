@@ -75,6 +75,7 @@ data class PiDeskUiState(
     val availableUpdate: AvailableUpdate? = null,
     val updateCheckEnabled: Boolean = true,
     val pendingHostKeyPrompt: HostKeyPrompt? = null,
+    val isConnecting: Boolean = false,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
@@ -82,6 +83,7 @@ data class PiDeskUiState(
 
 class PiDeskViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("pidesk_prefs", Context.MODE_PRIVATE)
+    private val appCacheDir = application.cacheDir
     private val hostStore = HostStore(application)
     private val secretStore = SecretStore(application)
     private val _uiState = MutableStateFlow(
@@ -204,7 +206,15 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         connectSelectedHost()
     }
 
-    fun addHost(name: String, hostname: String, port: Int, username: String, authKind: AuthKind, secret: String = "") {
+    fun addHost(
+        name: String,
+        hostname: String,
+        port: Int,
+        username: String,
+        authKind: AuthKind,
+        secret: String = "",
+        privateKeyPem: String = ""
+    ) {
         val profile = HostProfile(
             id = UUID.randomUUID().toString(),
             name = name.ifBlank { hostname },
@@ -217,6 +227,10 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         if (secret.isNotBlank()) {
             secretStore.saveSecret("ssh:${profile.id}", secret)
         }
+        if (privateKeyPem.isNotBlank()) {
+            secretStore.saveSecret("sshkey:${profile.id}", privateKeyPem.trim())
+        }
+        prevContainerCounters.clear()
         val nextHosts = _uiState.value.hosts + profile
         hostStore.saveHosts(nextHosts)
         _uiState.update { it.copy(hosts = nextHosts, selectedHostId = profile.id) }
@@ -239,6 +253,9 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         val prevSelected = _uiState.value.selectedHostId
         val nextHosts = _uiState.value.hosts.filterNot { it.id == id }
         hostStore.saveHosts(nextHosts)
+        secretStore.deleteSecret("ssh:$id")
+        secretStore.deleteSecret("sshkey:$id")
+        secretStore.deleteSecret("hostkey:$id")
         val nextSelected = if (prevSelected == id) nextHosts.firstOrNull()?.id else prevSelected
         _uiState.update { it.copy(hosts = nextHosts, selectedHostId = nextSelected) }
         if (nextSelected != prevSelected || session == null) {
@@ -448,18 +465,22 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun retryConnect() {
+        connectSelectedHost()
+    }
+
     fun approvePendingHostKey() {
         val prompt = _uiState.value.pendingHostKeyPrompt ?: return
-        secretStore.saveSecret("hostkey:${prompt.hostId}", prompt.fingerprint)
+        runCatching { secretStore.saveSecret("hostkey:${prompt.hostId}", prompt.fingerprint) }
         _uiState.update { it.copy(pendingHostKeyPrompt = null) }
-        connectSelectedHost()
+        connectSelectedHost(overrideExpectedFingerprint = prompt.fingerprint)
     }
 
     fun dismissPendingHostKey() {
         _uiState.update { it.copy(pendingHostKeyPrompt = null) }
     }
 
-    private fun connectSelectedHost() {
+    private fun connectSelectedHost(overrideExpectedFingerprint: String? = null) {
         pollJob?.cancel()
         logStreamJob?.cancel()
         val host = _uiState.value.selectedHost
@@ -485,6 +506,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     gpioPins = emptyList(),
                     terminalLines = emptyList(),
                     pendingHostKeyPrompt = null,
+                    isConnecting = false,
                     errorMessage = null
                 )
             }
@@ -493,6 +515,14 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update {
             it.copy(
+                metrics = null,
+                history = emptyList(),
+                processes = emptyList(),
+                containers = emptyList(),
+                containerHistory = emptyMap(),
+                selectedContainerId = null,
+                selectedContainerDetails = null,
+                containerLogs = emptyList(),
                 services = emptyList(),
                 selectedServiceUnit = null,
                 serviceLogs = emptyList(),
@@ -503,6 +533,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 gpioPins = emptyList(),
                 terminalLines = emptyList(),
                 pendingHostKeyPrompt = null,
+                isConnecting = host.mode != ConnectionMode.DEMO,
                 errorMessage = null
             )
         }
@@ -511,7 +542,10 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             val active = DemoHostSession(host.hostname)
             session = active
             _uiState.update {
-                it.copy(terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)"))
+                it.copy(
+                    isConnecting = false,
+                    terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
+                )
             }
             startSessionPolling(active)
             return
@@ -519,18 +553,25 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val secret = secretStore.loadSecret("ssh:${host.id}")
-            val expectedFp = secretStore.loadSecret("hostkey:${host.id}")
-            when (val res = FfiSessionFactory.connectSsh(host, secret, expectedFp)) {
+            val privateKeyPem = secretStore.loadSecret("sshkey:${host.id}")
+            val expectedFp = overrideExpectedFingerprint ?: secretStore.loadSecret("hostkey:${host.id}")
+            val res = FfiSessionFactory.connectSsh(host, secret, privateKeyPem, expectedFp, appCacheDir)
+            if (_uiState.value.selectedHostId != host.id) return@launch
+            when (res) {
                 is SshConnectResult.Connected -> {
                     session = res.session
                     _uiState.update {
-                        it.copy(terminalLines = listOf("Connected to ${host.hostname}"))
+                        it.copy(
+                            isConnecting = false,
+                            terminalLines = listOf("Connected to ${host.hostname}")
+                        )
                     }
                     startSessionPolling(res.session)
                 }
                 is SshConnectResult.HostKeyUnknown -> {
                     _uiState.update {
                         it.copy(
+                            isConnecting = false,
                             pendingHostKeyPrompt = HostKeyPrompt(
                                 hostId = host.id,
                                 hostname = host.hostname,
@@ -544,6 +585,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 is SshConnectResult.HostKeyChanged -> {
                     _uiState.update {
                         it.copy(
+                            isConnecting = false,
                             pendingHostKeyPrompt = HostKeyPrompt(
                                 hostId = host.id,
                                 hostname = host.hostname,
@@ -555,13 +597,14 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 is SshConnectResult.Failed -> {
-                    _uiState.update { it.copy(errorMessage = res.message) }
+                    _uiState.update { it.copy(isConnecting = false, errorMessage = res.message) }
                 }
                 SshConnectResult.NativeLibsMissing -> {
                     val fallback = DemoHostSession(host.hostname)
                     session = fallback
                     _uiState.update {
                         it.copy(
+                            isConnecting = false,
                             terminalLines = listOf("Connected to ${host.hostname} (Demo fallback)"),
                             errorMessage = "SSH native libs not bundled in this build — running Demo simulator for ${host.hostname}."
                         )
@@ -576,12 +619,16 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         refreshServices()
         pollJob = viewModelScope.launch {
             while (isActive) {
-                runCatching { active.pollMetrics() }.onSuccess { sample ->
-                    _uiState.update { state ->
-                        val nextHist = (state.history + sample).takeLast(150)
-                        state.copy(metrics = sample, history = nextHist)
+                runCatching { active.pollMetrics() }
+                    .onSuccess { sample ->
+                        _uiState.update { state ->
+                            val nextHist = (state.history + sample).takeLast(150)
+                            state.copy(metrics = sample, history = nextHist, errorMessage = null)
+                        }
                     }
-                }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(errorMessage = e.message ?: "Telemetry polling failed") }
+                    }
                 refreshLists(active)
                 delay(2000L)
             }
