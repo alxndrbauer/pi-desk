@@ -194,3 +194,23 @@ data class GpioPin(
     val pull: String?,
     val controllable: Boolean
 )
+
+data class AgentStatus(
+    val installed: Boolean,
+    val running: Boolean,
+    val version: String?,
+    val bindAddr: String?,
+    val dockerAccess: Boolean,
+    val architecture: String,
+    val supported: Boolean
+)
+
+data class AlertEvent(
+    val id: String,
+    val severity: String,
+    val metric: String,
+    val message: String,
+    val value: Double,
+    val threshold: Double,
+    val timestampUnixMs: Long
+)

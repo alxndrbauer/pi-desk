@@ -7,6 +7,7 @@
     <string name="tab_tools">Tools</string>
     <string name="tab_files">Files</string>
     <string name="tab_gpio">GPIO</string>
+    <string name="tab_agent">Pi-Agent</string>
     <string name="action_add_host">Add Host</string>
     <string name="action_reboot">Reboot</string>
     <string name="action_kill">Kill</string>
@@ -86,4 +87,24 @@
     <string name="sudo_prompt">Enter the sudo password for this one-time action.</string>
     <string name="sudo_password_label">Sudo Password</string>
     <string name="sudo_submit">Run</string>
+    <string name="agent_checking">Checking status…</string>
+    <string name="agent_running">Running</string>
+    <string name="agent_stopped">Installed (stopped)</string>
+    <string name="agent_not_installed">Not installed</string>
+    <string name="agent_refresh">Refresh</string>
+    <string name="agent_tunnel_label">SSH Tunnel</string>
+    <string name="agent_unsupported_arch">Unsupported architecture: %1$s</string>
+    <string name="agent_docker_toggle">Grant Docker stats access</string>
+    <string name="agent_install">Install Pi-Agent</string>
+    <string name="agent_update">Update / Reconfigure</string>
+    <string name="agent_installing">Installing…</string>
+    <string name="agent_uninstall">Uninstall</string>
+    <string name="agent_uninstall_confirm_title">Uninstall Pi-Agent from host?</string>
+    <string name="agent_history_alerts">History &amp; Alerts</string>
+    <string name="agent_load_tunnel">Load via SSH Tunnel</string>
+    <string name="agent_tunnel_hint">Tap Load via SSH Tunnel to fetch 7-day history and alerts over SSH.</string>
+    <string name="agent_samples">Samples</string>
+    <string name="agent_avg_cpu">Avg CPU</string>
+    <string name="agent_max_cpu">Max CPU</string>
+    <string name="agent_max_temp">Max Temp</string>
 </resources>

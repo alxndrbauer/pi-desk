@@ -103,5 +103,28 @@
 "update.dismiss" = "Später";
 "update.disable" = "Aus";
 "update.check_now" = "Updates prüfen";
+"agent.title" = "Pi-Agent";
+"agent.subtitle" = "7-Tage-Metrik-Historie und Schwellwert-Alerts über verschlüsselten SSH-Tunnel";
+"agent.close" = "Schließen";
+"agent.checking" = "Prüfe Status…";
+"agent.running" = "Aktiv";
+"agent.stopped" = "Installiert (gestoppt)";
+"agent.not_installed" = "Nicht installiert";
+"agent.tunnel_label" = "SSH-Tunnel";
+"agent.unsupported_arch" = "Architektur nicht von fertigen Pi-Agent-Binaries unterstützt: %@";
+"agent.docker_toggle" = "Docker-Zugriff erlauben (fügt pidesk-agent zur docker-Gruppe hinzu)";
+"agent.install" = "Pi-Agent installieren";
+"agent.update" = "Aktualisieren / Konfigurieren";
+"agent.installing" = "Installiere…";
+"agent.uninstall" = "Deinstallieren";
+"agent.uninstall_confirm_title" = "Pi-Agent vom Host deinstallieren?";
+"agent.history_alerts" = "Historie & Alerts";
+"agent.load_tunnel" = "Per SSH-Tunnel laden";
+"agent.tunnel_hint" = "Klicke auf „Per SSH-Tunnel laden“, um 7-Tage-Historie und Alerts über die SSH-Verbindung abzurufen.";
+"agent.samples" = "Messpunkte";
+"agent.avg_cpu" = "Ø CPU";
+"agent.max_cpu" = "Max. CPU";
+"agent.max_temp" = "Max. Temp";
+"agent.alerts" = "Schwellwert-Alerts";
 
 

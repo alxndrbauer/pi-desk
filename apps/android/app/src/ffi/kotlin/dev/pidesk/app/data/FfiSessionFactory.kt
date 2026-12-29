@@ -1,5 +1,7 @@
 package dev.pidesk.app.data
 
+import dev.pidesk.app.model.AgentStatus
+import dev.pidesk.app.model.AlertEvent
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
 import dev.pidesk.app.model.ContainerAction
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import uniffi.pidesk_ffi.FfiAgentInstallOptions
 import uniffi.pidesk_ffi.FfiAuthMethod
 import uniffi.pidesk_ffi.FfiConnectionMode
 import uniffi.pidesk_ffi.FfiContainerAction
@@ -45,6 +48,7 @@ import uniffi.pidesk_ffi.FfiHostProfile
 import uniffi.pidesk_ffi.FfiProcessSignal
 import uniffi.pidesk_ffi.FfiServiceAction
 import uniffi.pidesk_ffi.FfiSystemAction
+import uniffi.pidesk_ffi.FfiSystemMetrics
 import uniffi.pidesk_ffi.FfiTerminalSession
 import uniffi.pidesk_ffi.PiDeskSession
 
@@ -128,49 +132,50 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
     @Volatile
     private var terminal: FfiTerminalSession? = null
 
+    private fun toDomainMetrics(m: FfiSystemMetrics): SystemMetrics = SystemMetrics(
+        timestampUnixMs = m.timestampUnixMs.toLong(),
+        cpuTotalPercent = m.cpuTotalPercent,
+        cpuPerCorePercent = m.cpuPerCorePercent,
+        loadAvg1m = m.loadAvg1m,
+        loadAvg5m = m.loadAvg5m,
+        loadAvg15m = m.loadAvg15m,
+        ramUsedBytes = m.ramUsedBytes.toLong(),
+        ramTotalBytes = m.ramTotalBytes.toLong(),
+        disks = m.disks.map {
+            DiskUsage(
+                mountPoint = it.mountPoint,
+                filesystem = it.filesystem,
+                totalBytes = it.totalBytes.toLong(),
+                usedBytes = it.usedBytes.toLong(),
+                availableBytes = it.availableBytes.toLong(),
+                usedPercent = it.usedPercent
+            )
+        },
+        network = m.network.map {
+            NetworkInterfaceStats(
+                iface = it.`interface`,
+                rxBytesTotal = it.rxBytesTotal.toLong(),
+                txBytesTotal = it.txBytesTotal.toLong(),
+                rxBytesPerSec = it.rxBytesPerSec,
+                txBytesPerSec = it.txBytesPerSec
+            )
+        },
+        socTempCelsius = m.socTempCelsius,
+        throttling = m.throttling?.let {
+            ThrottlingStatus(
+                rawFlags = it.rawFlags.toInt(),
+                underVoltageNow = it.underVoltageNow,
+                throttledNow = it.throttledNow
+            )
+        },
+        uptimeSeconds = m.uptimeSeconds.toLong(),
+        hostname = m.hostname,
+        osPrettyName = m.osPrettyName,
+        architecture = m.architecture
+    )
+
     override suspend fun pollMetrics(): SystemMetrics = withContext(Dispatchers.IO) {
-        val m = native.pollMetrics()
-        SystemMetrics(
-            timestampUnixMs = m.timestampUnixMs.toLong(),
-            cpuTotalPercent = m.cpuTotalPercent,
-            cpuPerCorePercent = m.cpuPerCorePercent,
-            loadAvg1m = m.loadAvg1m,
-            loadAvg5m = m.loadAvg5m,
-            loadAvg15m = m.loadAvg15m,
-            ramUsedBytes = m.ramUsedBytes.toLong(),
-            ramTotalBytes = m.ramTotalBytes.toLong(),
-            disks = m.disks.map {
-                DiskUsage(
-                    mountPoint = it.mountPoint,
-                    filesystem = it.filesystem,
-                    totalBytes = it.totalBytes.toLong(),
-                    usedBytes = it.usedBytes.toLong(),
-                    availableBytes = it.availableBytes.toLong(),
-                    usedPercent = it.usedPercent
-                )
-            },
-            network = m.network.map {
-                NetworkInterfaceStats(
-                    iface = it.`interface`,
-                    rxBytesTotal = it.rxBytesTotal.toLong(),
-                    txBytesTotal = it.txBytesTotal.toLong(),
-                    rxBytesPerSec = it.rxBytesPerSec,
-                    txBytesPerSec = it.txBytesPerSec
-                )
-            },
-            socTempCelsius = m.socTempCelsius,
-            throttling = m.throttling?.let {
-                ThrottlingStatus(
-                    rawFlags = it.rawFlags.toInt(),
-                    underVoltageNow = it.underVoltageNow,
-                    throttledNow = it.throttledNow
-                )
-            },
-            uptimeSeconds = m.uptimeSeconds.toLong(),
-            hostname = m.hostname,
-            osPrettyName = m.osPrettyName,
-            architecture = m.architecture
-        )
+        toDomainMetrics(native.pollMetrics())
     }
 
     override suspend fun listProcesses(): List<ProcessInfo> = withContext(Dispatchers.IO) {
@@ -419,6 +424,74 @@ class UniFfiHostSession(private val native: PiDeskSession) : HostSession {
             throw SudoRequiredException(e.msg)
         }
     }
+
+    override suspend fun getAgentStatus(): AgentStatus = withContext(Dispatchers.IO) {
+        val st = native.getAgentStatus()
+        AgentStatus(
+            installed = st.installed,
+            running = st.running,
+            version = st.version,
+            bindAddr = st.bindAddr,
+            dockerAccess = st.dockerAccess,
+            architecture = st.architecture,
+            supported = st.supported
+        )
+    }
+
+    override suspend fun installAgent(enableDockerGroup: Boolean, sudoPassword: String?): AgentStatus =
+        withContext(Dispatchers.IO) {
+            try {
+                val opts = FfiAgentInstallOptions(version = null, enableDockerGroup = enableDockerGroup)
+                val st = native.installAgent(opts, sudoPassword)
+                AgentStatus(
+                    installed = st.installed,
+                    running = st.running,
+                    version = st.version,
+                    bindAddr = st.bindAddr,
+                    dockerAccess = st.dockerAccess,
+                    architecture = st.architecture,
+                    supported = st.supported
+                )
+            } catch (e: FfiException.SudoRequired) {
+                throw SudoRequiredException(e.msg)
+            }
+        }
+
+    override suspend fun uninstallAgent(sudoPassword: String?) = withContext(Dispatchers.IO) {
+        try {
+            native.uninstallAgent(sudoPassword)
+        } catch (e: FfiException.SudoRequired) {
+            throw SudoRequiredException(e.msg)
+        }
+    }
+
+    override suspend fun fetchAgentHistory(sudoPassword: String?): List<SystemMetrics> =
+        withContext(Dispatchers.IO) {
+            try {
+                native.fetchAgentHistory(sudoPassword).map(::toDomainMetrics)
+            } catch (e: FfiException.SudoRequired) {
+                throw SudoRequiredException(e.msg)
+            }
+        }
+
+    override suspend fun fetchAgentAlerts(sudoPassword: String?): List<AlertEvent> =
+        withContext(Dispatchers.IO) {
+            try {
+                native.fetchAgentAlerts(sudoPassword).map {
+                    AlertEvent(
+                        id = it.id,
+                        severity = it.severity,
+                        metric = it.metric,
+                        message = it.message,
+                        value = it.value,
+                        threshold = it.threshold,
+                        timestampUnixMs = it.timestampUnixMs.toLong()
+                    )
+                }
+            } catch (e: FfiException.SudoRequired) {
+                throw SudoRequiredException(e.msg)
+            }
+        }
 
     override fun disconnect() {
         val currentTerminal = terminal

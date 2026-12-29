@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use pidesk_domain::{
-    BackendCapabilities, ContainerAction, DirectoryListing, DockerContainer, DockerContainerDetails,
-    GpioPin, GpioPinAction, LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction,
-    SystemAction, SystemMetrics, SystemdService,
+    AgentInstallOptions, AgentStatus, AlertEvent, BackendCapabilities, ContainerAction,
+    DirectoryListing, DockerContainer, DockerContainerDetails, GpioPin, GpioPinAction, LogLine,
+    PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
+    SystemdService,
 };
 use tokio::sync::mpsc;
 
@@ -90,4 +91,24 @@ pub trait HostBackend: Send + Sync {
         action: SystemAction,
         sudo_password: Option<&str>,
     ) -> Result<(), PiDeskError>;
+
+    async fn get_agent_status(&self) -> Result<AgentStatus, PiDeskError>;
+
+    async fn install_agent(
+        &self,
+        options: AgentInstallOptions,
+        sudo_password: Option<&str>,
+    ) -> Result<AgentStatus, PiDeskError>;
+
+    async fn uninstall_agent(&self, sudo_password: Option<&str>) -> Result<(), PiDeskError>;
+
+    async fn fetch_agent_history(
+        &self,
+        sudo_password: Option<&str>,
+    ) -> Result<Vec<SystemMetrics>, PiDeskError>;
+
+    async fn fetch_agent_alerts(
+        &self,
+        sudo_password: Option<&str>,
+    ) -> Result<Vec<AlertEvent>, PiDeskError>;
 }

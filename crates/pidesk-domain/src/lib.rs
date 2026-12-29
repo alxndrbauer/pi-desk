@@ -345,6 +345,25 @@ pub struct AlertEvent {
     pub timestamp_unix_ms: u64,
 }
 
+/// Runtime status of the optional Pi-Agent daemon on a remote host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStatus {
+    pub installed: bool,
+    pub running: bool,
+    pub version: Option<String>,
+    pub bind_addr: Option<String>,
+    pub docker_access: bool,
+    pub architecture: String,
+    pub supported: bool,
+}
+
+/// Options for one-click Pi-Agent installation or update over SSH.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInstallOptions {
+    pub version: Option<String>,
+    pub enable_docker_group: bool,
+}
+
 /// Single log line from a container or service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogLine {

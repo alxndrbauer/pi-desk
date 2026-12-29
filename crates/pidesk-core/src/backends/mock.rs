@@ -2,11 +2,11 @@ use crate::backend::{HostBackend, TerminalInput, TerminalSessionHandle};
 use crate::parsers::build_pi_40pin_header;
 use async_trait::async_trait;
 use pidesk_domain::{
-    BackendCapabilities, ContainerAction, ContainerHealth, ContainerMount, ContainerNetwork,
-    ContainerState, DirectoryListing, DiskUsage, DockerContainer, DockerContainerDetails,
-    FileEntryKind, GpioPin, GpioPinAction, LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo,
-    ProcessSignal, RemoteFileEntry, ServiceAction, SystemAction, SystemMetrics, SystemdService,
-    ThrottlingStatus,
+    AgentInstallOptions, AgentStatus, AlertEvent, BackendCapabilities, ContainerAction,
+    ContainerHealth, ContainerMount, ContainerNetwork, ContainerState, DirectoryListing, DiskUsage,
+    DockerContainer, DockerContainerDetails, FileEntryKind, GpioPin, GpioPinAction, LogLine,
+    NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, RemoteFileEntry, ServiceAction,
+    SystemAction, SystemMetrics, SystemdService, ThrottlingStatus,
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -29,6 +29,8 @@ struct DemoState {
     files: BTreeMap<String, Vec<u8>>,
     dirs: Vec<String>,
     gpio_pins: Vec<GpioPin>,
+    agent_installed: bool,
+    agent_docker_access: bool,
 }
 
 impl DemoPiBackend {
@@ -307,6 +309,8 @@ impl DemoPiBackend {
                 files,
                 dirs,
                 gpio_pins,
+                agent_installed: false,
+                agent_docker_access: false,
             }),
         }
     }
@@ -912,5 +916,90 @@ impl HostBackend for DemoPiBackend {
         _sudo_password: Option<&str>,
     ) -> Result<(), PiDeskError> {
         Ok(())
+    }
+
+    async fn get_agent_status(&self) -> Result<AgentStatus, PiDeskError> {
+        let st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        Ok(AgentStatus {
+            installed: st.agent_installed,
+            running: st.agent_installed,
+            version: if st.agent_installed {
+                Some(env!("CARGO_PKG_VERSION").to_string())
+            } else {
+                None
+            },
+            bind_addr: if st.agent_installed {
+                Some("127.0.0.1:9443".to_string())
+            } else {
+                None
+            },
+            docker_access: st.agent_docker_access,
+            architecture: "aarch64".into(),
+            supported: true,
+        })
+    }
+
+    async fn install_agent(
+        &self,
+        options: AgentInstallOptions,
+        _sudo_password: Option<&str>,
+    ) -> Result<AgentStatus, PiDeskError> {
+        {
+            let mut st = self
+                .state
+                .lock()
+                .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+            st.agent_installed = true;
+            st.agent_docker_access = options.enable_docker_group;
+        }
+        self.get_agent_status().await
+    }
+
+    async fn uninstall_agent(&self, _sudo_password: Option<&str>) -> Result<(), PiDeskError> {
+        let mut st = self
+            .state
+            .lock()
+            .map_err(|e| PiDeskError::InvalidInput(e.to_string()))?;
+        st.agent_installed = false;
+        st.agent_docker_access = false;
+        Ok(())
+    }
+
+    async fn fetch_agent_history(
+        &self,
+        _sudo_password: Option<&str>,
+    ) -> Result<Vec<SystemMetrics>, PiDeskError> {
+        let current = self.fetch_metrics().await?;
+        let mut out = Vec::with_capacity(6);
+        for step in (1..=5).rev() {
+            let mut sample = current.clone();
+            sample.timestamp_unix_ms = sample.timestamp_unix_ms.saturating_sub(step * 60_000);
+            sample.cpu_total_percent = (sample.cpu_total_percent - step as f32 * 2.5).max(8.0);
+            if let Some(t) = sample.soc_temp_celsius {
+                sample.soc_temp_celsius = Some((t - step as f32 * 0.4).max(38.0));
+            }
+            out.push(sample);
+        }
+        out.push(current);
+        Ok(out)
+    }
+
+    async fn fetch_agent_alerts(
+        &self,
+        _sudo_password: Option<&str>,
+    ) -> Result<Vec<AlertEvent>, PiDeskError> {
+        let now = now_unix_ms();
+        Ok(vec![AlertEvent {
+            id: "demo-temp-1".into(),
+            severity: "warning".into(),
+            metric: "soc_temp_celsius".into(),
+            message: "SoC temperature reached 74.2°C during container build".into(),
+            value: 74.2,
+            threshold: 70.0,
+            timestamp_unix_ms: now.saturating_sub(300_000),
+        }])
     }
 }

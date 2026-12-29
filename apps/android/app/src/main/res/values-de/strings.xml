@@ -7,6 +7,7 @@
     <string name="tab_tools">Tools</string>
     <string name="tab_files">Dateien</string>
     <string name="tab_gpio">GPIO</string>
+    <string name="tab_agent">Pi-Agent</string>
     <string name="action_add_host">Host hinzufügen</string>
     <string name="action_reboot">Neustart</string>
     <string name="action_kill">Beenden</string>
@@ -86,4 +87,24 @@
     <string name="sudo_prompt">Gib das Sudo-Passwort für diese einmalige Aktion ein.</string>
     <string name="sudo_password_label">Sudo-Passwort</string>
     <string name="sudo_submit">Ausführen</string>
+    <string name="agent_checking">Prüfe Status…</string>
+    <string name="agent_running">Aktiv</string>
+    <string name="agent_stopped">Installiert (gestoppt)</string>
+    <string name="agent_not_installed">Nicht installiert</string>
+    <string name="agent_refresh">Aktualisieren</string>
+    <string name="agent_tunnel_label">SSH-Tunnel</string>
+    <string name="agent_unsupported_arch">Architektur nicht unterstützt: %1$s</string>
+    <string name="agent_docker_toggle">Docker-Zugriff erlauben</string>
+    <string name="agent_install">Pi-Agent installieren</string>
+    <string name="agent_update">Aktualisieren / Konfigurieren</string>
+    <string name="agent_installing">Installiere…</string>
+    <string name="agent_uninstall">Deinstallieren</string>
+    <string name="agent_uninstall_confirm_title">Pi-Agent vom Host deinstallieren?</string>
+    <string name="agent_history_alerts">Historie &amp; Alerts</string>
+    <string name="agent_load_tunnel">Per SSH-Tunnel laden</string>
+    <string name="agent_tunnel_hint">Tippe auf „Per SSH-Tunnel laden“, um 7-Tage-Historie und Alerts abzurufen.</string>
+    <string name="agent_samples">Messpunkte</string>
+    <string name="agent_avg_cpu">Ø CPU</string>
+    <string name="agent_max_cpu">Max. CPU</string>
+    <string name="agent_max_temp">Max. Temp</string>
 </resources>

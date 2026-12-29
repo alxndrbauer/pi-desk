@@ -473,7 +473,11 @@ async fn handle_connection(
     }
 
     if path == "/api/v1/health" {
-        return write_http_response(&mut stream, 200, "OK", r#"{"status":"ok","agent":"pidesk-agent"}"#).await;
+        let body = format!(
+            r#"{{"status":"ok","agent":"pidesk-agent","version":"{}"}}"#,
+            env!("CARGO_PKG_VERSION")
+        );
+        return write_http_response(&mut stream, 200, "OK", &body).await;
     }
 
     {

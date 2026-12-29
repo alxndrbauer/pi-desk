@@ -4,11 +4,12 @@ use pidesk_core::export::{export_hosts_encrypted, import_hosts_encrypted};
 use pidesk_core::parsers::{parse_ssh_config, resolve_ssh_config_for_target};
 use pidesk_core::{HostBackend, RollingMetricsBuffer, TerminalInput};
 use pidesk_domain::{
-    AuthMethod, BackendCapabilities, ConnectionMode, ContainerAction, ContainerHealth,
-    ContainerMount, ContainerNetwork, ContainerState, DirectoryListing, DiscoveredHost, DiskUsage,
-    DockerContainer, DockerContainerDetails, FileEntryKind, GpioPin, GpioPinAction, HostProfile,
-    LogLine, NetworkInterfaceStats, PiDeskError, ProcessInfo, ProcessSignal, RemoteFileEntry,
-    ServiceAction, SystemAction, SystemMetrics, SystemdService, ThrottlingStatus,
+    AgentInstallOptions, AgentStatus, AlertEvent, AuthMethod, BackendCapabilities, ConnectionMode,
+    ContainerAction, ContainerHealth, ContainerMount, ContainerNetwork, ContainerState,
+    DirectoryListing, DiscoveredHost, DiskUsage, DockerContainer, DockerContainerDetails,
+    FileEntryKind, GpioPin, GpioPinAction, HostProfile, LogLine, NetworkInterfaceStats,
+    PiDeskError, ProcessInfo, ProcessSignal, RemoteFileEntry, ServiceAction, SystemAction,
+    SystemMetrics, SystemdService, ThrottlingStatus,
 };
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
@@ -964,6 +965,114 @@ impl PiDeskSession {
                     .set_gpio_pin(bcm_gpio, act, sudo_password.as_deref()),
             )
             .map_err(FfiError::from)
+    }
+
+    pub fn get_agent_status(&self) -> Result<FfiAgentStatus, FfiError> {
+        let status = self
+            .rt
+            .block_on(self.backend.get_agent_status())
+            .map_err(FfiError::from)?;
+        Ok(status.into())
+    }
+
+    pub fn install_agent(
+        &self,
+        options: FfiAgentInstallOptions,
+        sudo_password: Option<String>,
+    ) -> Result<FfiAgentStatus, FfiError> {
+        let opts = AgentInstallOptions {
+            version: options.version,
+            enable_docker_group: options.enable_docker_group,
+        };
+        let status = self
+            .rt
+            .block_on(self.backend.install_agent(opts, sudo_password.as_deref()))
+            .map_err(FfiError::from)?;
+        Ok(status.into())
+    }
+
+    pub fn uninstall_agent(&self, sudo_password: Option<String>) -> Result<(), FfiError> {
+        self.rt
+            .block_on(self.backend.uninstall_agent(sudo_password.as_deref()))
+            .map_err(FfiError::from)
+    }
+
+    pub fn fetch_agent_history(
+        &self,
+        sudo_password: Option<String>,
+    ) -> Result<Vec<FfiSystemMetrics>, FfiError> {
+        let history = self
+            .rt
+            .block_on(self.backend.fetch_agent_history(sudo_password.as_deref()))
+            .map_err(FfiError::from)?;
+        Ok(history.into_iter().map(Into::into).collect())
+    }
+
+    pub fn fetch_agent_alerts(
+        &self,
+        sudo_password: Option<String>,
+    ) -> Result<Vec<FfiAlertEvent>, FfiError> {
+        let alerts = self
+            .rt
+            .block_on(self.backend.fetch_agent_alerts(sudo_password.as_deref()))
+            .map_err(FfiError::from)?;
+        Ok(alerts.into_iter().map(Into::into).collect())
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAgentStatus {
+    pub installed: bool,
+    pub running: bool,
+    pub version: Option<String>,
+    pub bind_addr: Option<String>,
+    pub docker_access: bool,
+    pub architecture: String,
+    pub supported: bool,
+}
+
+impl From<AgentStatus> for FfiAgentStatus {
+    fn from(s: AgentStatus) -> Self {
+        Self {
+            installed: s.installed,
+            running: s.running,
+            version: s.version,
+            bind_addr: s.bind_addr,
+            docker_access: s.docker_access,
+            architecture: s.architecture,
+            supported: s.supported,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAgentInstallOptions {
+    pub version: Option<String>,
+    pub enable_docker_group: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiAlertEvent {
+    pub id: String,
+    pub severity: String,
+    pub metric: String,
+    pub message: String,
+    pub value: f64,
+    pub threshold: f64,
+    pub timestamp_unix_ms: u64,
+}
+
+impl From<AlertEvent> for FfiAlertEvent {
+    fn from(a: AlertEvent) -> Self {
+        Self {
+            id: a.id,
+            severity: a.severity,
+            metric: a.metric,
+            message: a.message,
+            value: a.value,
+            threshold: a.threshold,
+            timestamp_unix_ms: a.timestamp_unix_ms,
+        }
     }
 }
 

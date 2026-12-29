@@ -3,6 +3,8 @@ set -euo pipefail
 
 REPO="alxndrbauer/pi-desk"
 VERSION=""
+ENABLE_DOCKER=0
+GRANT_USER=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -14,8 +16,20 @@ while [[ $# -gt 0 ]]; do
       VERSION="$2"
       shift 2
       ;;
+    --enable-docker)
+      ENABLE_DOCKER=1
+      shift
+      ;;
+    --grant-user)
+      if [[ $# -lt 2 || -z "${2:-}" || ! "${2:-}" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+        echo "Invalid or missing value for --grant-user" >&2
+        exit 1
+      fi
+      GRANT_USER="$2"
+      shift 2
+      ;;
     *)
-      echo "Usage: $0 [--version vX.Y.Z]" >&2
+      echo "Usage: $0 [--version vX.Y.Z] [--enable-docker] [--grant-user USER]" >&2
       exit 1
       ;;
   esac
@@ -74,6 +88,12 @@ for grp in video gpio; do
     usermod -aG "$grp" pidesk-agent
   fi
 done
+if [[ "$ENABLE_DOCKER" == "1" ]] && getent group docker >/dev/null 2>&1; then
+  usermod -aG docker pidesk-agent
+fi
+if [[ -n "$GRANT_USER" ]] && id -u "$GRANT_USER" >/dev/null 2>&1; then
+  usermod -aG pidesk-agent "$GRANT_USER"
+fi
 chmod 0700 /var/lib/pidesk-agent
 
 if [[ ! -f /etc/pidesk-agent.env ]]; then

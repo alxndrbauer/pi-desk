@@ -17,6 +17,8 @@ import dev.pidesk.app.data.SecretStore
 import dev.pidesk.app.data.SshConnectResult
 import dev.pidesk.app.data.SudoRequiredException
 import dev.pidesk.app.data.UpdateChecker
+import dev.pidesk.app.model.AgentStatus
+import dev.pidesk.app.model.AlertEvent
 import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
 import dev.pidesk.app.model.ContainerAction
@@ -46,13 +48,16 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 enum class NavTab { OVERVIEW, PROCESSES, DOCKER, SERVICES, TOOLS }
-enum class ToolsSubTab { TERMINAL, FILES, GPIO }
+enum class ToolsSubTab { TERMINAL, FILES, GPIO, AGENT }
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 sealed class PendingSudoAction {
     data class Service(val unit: String, val action: ServiceAction) : PendingSudoAction()
     data class Gpio(val bcmGpio: Int, val action: GpioPinAction) : PendingSudoAction()
     data object Reboot : PendingSudoAction()
+    data class InstallAgent(val enableDockerGroup: Boolean) : PendingSudoAction()
+    data object UninstallAgent : PendingSudoAction()
+    data object FetchAgentData : PendingSudoAction()
 }
 
 data class PiDeskUiState(
@@ -78,6 +83,11 @@ data class PiDeskUiState(
     val selectedFileEntry: RemoteFileEntry? = null,
     val selectedFileText: String? = null,
     val gpioPins: List<GpioPin> = emptyList(),
+    val agentStatus: AgentStatus? = null,
+    val isInstallingAgent: Boolean = false,
+    val isLoadingAgentData: Boolean = false,
+    val agentHistory: List<SystemMetrics> = emptyList(),
+    val agentAlerts: List<AlertEvent> = emptyList(),
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -387,6 +397,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         when (sub) {
             ToolsSubTab.FILES -> if (_uiState.value.fileEntries.isEmpty()) loadDirectory(_uiState.value.currentRemotePath)
             ToolsSubTab.GPIO -> if (_uiState.value.gpioPins.isEmpty()) refreshGpio()
+            ToolsSubTab.AGENT -> if (_uiState.value.agentStatus == null) refreshAgentStatus()
             ToolsSubTab.TERMINAL -> Unit
         }
     }
@@ -507,6 +518,90 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             is PendingSudoAction.Service -> performServiceAction(pending.unit, pending.action, password)
             is PendingSudoAction.Gpio -> performGpioAction(pending.bcmGpio, pending.action, password)
             PendingSudoAction.Reboot -> rebootHost(password)
+            is PendingSudoAction.InstallAgent -> installAgent(pending.enableDockerGroup, password)
+            PendingSudoAction.UninstallAgent -> uninstallAgent(password)
+            PendingSudoAction.FetchAgentData -> fetchAgentData(password)
+        }
+    }
+
+    fun refreshAgentStatus() {
+        val current = session ?: return
+        viewModelScope.launch {
+            runCatching { current.getAgentStatus() }
+                .onSuccess { st -> _uiState.update { it.copy(agentStatus = st) } }
+        }
+    }
+
+    fun installAgent(enableDockerGroup: Boolean, sudoPassword: String? = null) {
+        val current = session ?: return
+        _uiState.update { it.copy(isInstallingAgent = true) }
+        viewModelScope.launch {
+            runCatching { current.installAgent(enableDockerGroup, sudoPassword) }
+                .onSuccess { st ->
+                    _uiState.update { it.copy(isInstallingAgent = false, agentStatus = st) }
+                    fetchAgentData(sudoPassword)
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isInstallingAgent = false) }
+                    if (e is SudoRequiredException) {
+                        _uiState.update {
+                            it.copy(pendingSudoAction = PendingSudoAction.InstallAgent(enableDockerGroup))
+                        }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
+        }
+    }
+
+    fun uninstallAgent(sudoPassword: String? = null) {
+        val current = session ?: return
+        _uiState.update { it.copy(isInstallingAgent = true) }
+        viewModelScope.launch {
+            runCatching { current.uninstallAgent(sudoPassword) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isInstallingAgent = false,
+                            agentHistory = emptyList(),
+                            agentAlerts = emptyList()
+                        )
+                    }
+                    refreshAgentStatus()
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isInstallingAgent = false) }
+                    if (e is SudoRequiredException) {
+                        _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.UninstallAgent) }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
+        }
+    }
+
+    fun fetchAgentData(sudoPassword: String? = null) {
+        val current = session ?: return
+        _uiState.update { it.copy(isLoadingAgentData = true) }
+        viewModelScope.launch {
+            runCatching {
+                val hist = current.fetchAgentHistory(sudoPassword)
+                val alerts = current.fetchAgentAlerts(sudoPassword)
+                hist to alerts
+            }
+                .onSuccess { (hist, alerts) ->
+                    _uiState.update {
+                        it.copy(isLoadingAgentData = false, agentHistory = hist, agentAlerts = alerts)
+                    }
+                }
+                .onFailure { e ->
+                    _uiState.update { it.copy(isLoadingAgentData = false) }
+                    if (e is SudoRequiredException) {
+                        _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.FetchAgentData) }
+                    } else {
+                        _uiState.update { it.copy(errorMessage = e.message) }
+                    }
+                }
         }
     }
 
@@ -556,6 +651,11 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     selectedFileEntry = null,
                     selectedFileText = null,
                     gpioPins = emptyList(),
+                    agentStatus = null,
+                    isInstallingAgent = false,
+                    isLoadingAgentData = false,
+                    agentHistory = emptyList(),
+                    agentAlerts = emptyList(),
                     terminalLines = emptyList(),
                     pendingHostKeyPrompt = null,
                     pendingSudoAction = null,
@@ -584,6 +684,11 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 selectedFileEntry = null,
                 selectedFileText = null,
                 gpioPins = emptyList(),
+                agentStatus = null,
+                isInstallingAgent = false,
+                isLoadingAgentData = false,
+                agentHistory = emptyList(),
+                agentAlerts = emptyList(),
                 terminalLines = emptyList(),
                 pendingHostKeyPrompt = null,
                 pendingSudoAction = null,
@@ -677,6 +782,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private fun startSessionPolling(active: HostSession) {
         pollJob?.cancel()
         refreshServices()
+        refreshAgentStatus()
         pollJob = viewModelScope.launch {
             while (isActive) {
                 runCatching { active.pollMetrics() }

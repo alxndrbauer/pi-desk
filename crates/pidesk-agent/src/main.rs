@@ -17,6 +17,10 @@ async fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--version" | "-V" => {
+                println!("pidesk-agent {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "--bind" => {
                 if let Some(v) = args.next() {
                     cfg.bind_addr = v;

@@ -72,12 +72,18 @@ enum PendingSudoRequest: Identifiable {
     case system(FfiSystemAction)
     case service(unit: String, action: FfiServiceAction)
     case gpio(bcmGpio: UInt8, action: FfiGpioPinAction)
+    case installAgent(enableDockerGroup: Bool)
+    case uninstallAgent
+    case fetchAgentData
 
     var id: String {
         switch self {
         case let .system(act): return "sys-\(act)"
         case let .service(unit, act): return "svc-\(unit)-\(act)"
         case let .gpio(bcm, act): return "gpio-\(bcm)-\(act)"
+        case let .installAgent(docker): return "agent-install-\(docker)"
+        case .uninstallAgent: return "agent-uninstall"
+        case .fetchAgentData: return "agent-fetch"
         }
     }
 }
@@ -150,6 +156,14 @@ final class AppState {
 
     var gpioPins: [FfiGpioPin] = []
     var isLoadingGpio: Bool = false
+
+    var showAgentSheet: Bool = false
+    var agentStatus: FfiAgentStatus?
+    var isLoadingAgentStatus: Bool = false
+    var isInstallingAgent: Bool = false
+    var agentHistory: [FfiSystemMetrics] = []
+    var agentAlerts: [FfiAlertEvent] = []
+    var isLoadingAgentData: Bool = false
 
     var lastError: String?
     var isConnecting: Bool = false
@@ -283,12 +297,19 @@ final class AppState {
         selectedFilePreviewText = nil
         isBinaryPreview = false
         gpioPins = []
+        agentStatus = nil
+        isLoadingAgentStatus = false
+        isInstallingAgent = false
+        agentHistory = []
+        agentAlerts = []
+        isLoadingAgentData = false
 
         guard let host = selectedHost else { return }
 
         if host.isDemo {
             session = PiDeskSession.newDemo(hostName: host.hostname)
             startPolling()
+            refreshAgentStatus()
             return
         }
 
@@ -313,6 +334,7 @@ final class AppState {
                 self.session = newSession
                 self.isConnecting = false
                 self.startPolling()
+                self.refreshAgentStatus()
             } catch let ffiErr as FfiError {
                 guard !Task.isCancelled, self.selectedHostId == host.id else { return }
                 self.isConnecting = false
@@ -820,6 +842,128 @@ final class AppState {
             performServiceAction(unit: unit, action: action, sudoPassword: password)
         case let .gpio(bcmGpio, action):
             performGpioAction(bcmGpio: bcmGpio, action: action, sudoPassword: password)
+        case let .installAgent(enableDockerGroup):
+            installAgent(enableDockerGroup: enableDockerGroup, sudoPassword: password)
+        case .uninstallAgent:
+            uninstallAgent(sudoPassword: password)
+        case .fetchAgentData:
+            fetchAgentData(sudoPassword: password)
+        }
+    }
+
+    func refreshAgentStatus() {
+        guard let session else { return }
+        let activeHostId = selectedHostId
+        isLoadingAgentStatus = true
+        Task {
+            do {
+                let status = try await Task.detached(priority: .utility) {
+                    try session.getAgentStatus()
+                }.value
+                guard self.selectedHostId == activeHostId else { return }
+                self.agentStatus = status
+                self.isLoadingAgentStatus = false
+            } catch {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isLoadingAgentStatus = false
+            }
+        }
+    }
+
+    func installAgent(enableDockerGroup: Bool, sudoPassword: String? = nil) {
+        guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
+        let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
+        let effectiveSudo = sudoPassword ?? storedSudo
+        isInstallingAgent = true
+        Task {
+            do {
+                let opts = FfiAgentInstallOptions(version: nil, enableDockerGroup: enableDockerGroup)
+                let status = try await Task.detached(priority: .userInitiated) {
+                    try session.installAgent(options: opts, sudoPassword: effectiveSudo)
+                }.value
+                guard self.selectedHostId == activeHostId else { return }
+                self.agentStatus = status
+                self.isInstallingAgent = false
+                self.fetchAgentData(sudoPassword: effectiveSudo)
+            } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isInstallingAgent = false
+                if case .SudoRequired = ffiErr {
+                    self.pendingSudoRequest = .installAgent(enableDockerGroup: enableDockerGroup)
+                } else {
+                    self.lastError = ffiErr.localizedDescription
+                }
+            } catch {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isInstallingAgent = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func uninstallAgent(sudoPassword: String? = nil) {
+        guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
+        let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
+        let effectiveSudo = sudoPassword ?? storedSudo
+        isInstallingAgent = true
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try session.uninstallAgent(sudoPassword: effectiveSudo)
+                }.value
+                guard self.selectedHostId == activeHostId else { return }
+                self.isInstallingAgent = false
+                self.agentHistory = []
+                self.agentAlerts = []
+                self.refreshAgentStatus()
+            } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isInstallingAgent = false
+                if case .SudoRequired = ffiErr {
+                    self.pendingSudoRequest = .uninstallAgent
+                } else {
+                    self.lastError = ffiErr.localizedDescription
+                }
+            } catch {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isInstallingAgent = false
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func fetchAgentData(sudoPassword: String? = nil) {
+        guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
+        let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
+        let effectiveSudo = sudoPassword ?? storedSudo
+        isLoadingAgentData = true
+        Task {
+            do {
+                let (hist, alerts) = try await Task.detached(priority: .utility) {
+                    let h = try session.fetchAgentHistory(sudoPassword: effectiveSudo)
+                    let a = try session.fetchAgentAlerts(sudoPassword: effectiveSudo)
+                    return (h, a)
+                }.value
+                guard self.selectedHostId == activeHostId else { return }
+                self.agentHistory = hist
+                self.agentAlerts = alerts
+                self.isLoadingAgentData = false
+            } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isLoadingAgentData = false
+                if case .SudoRequired = ffiErr {
+                    self.pendingSudoRequest = .fetchAgentData
+                } else {
+                    self.lastError = ffiErr.localizedDescription
+                }
+            } catch {
+                guard self.selectedHostId == activeHostId else { return }
+                self.isLoadingAgentData = false
+                self.lastError = error.localizedDescription
+            }
         }
     }
 

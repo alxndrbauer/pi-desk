@@ -256,6 +256,9 @@ struct MainDashboardView: View {
         .sheet(isPresented: $appState.showHostExportSheet) {
             HostExportSheet(appState: appState)
         }
+        .sheet(isPresented: $appState.showAgentSheet) {
+            AgentSheet(appState: appState)
+        }
         .sheet(item: $appState.pendingSudoRequest) { _ in
             SudoPromptSheet(appState: appState)
         }
@@ -508,6 +511,26 @@ private struct WorkspaceTopBar: View {
                 .padding(.vertical, 5)
                 .background(Color.primary.opacity(0.05), in: Capsule())
             }
+
+            Button {
+                appState.showAgentSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    StatusDot(
+                        color: appState.agentStatus?.running == true ? .green : .secondary.opacity(0.6),
+                        size: 6,
+                        glow: false
+                    )
+                    Text("Agent")
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(PiPalette.subSurface, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(appState.selectedHost == nil)
+            .help(L("agent.title"))
 
             Button {
                 appState.cycleTheme()

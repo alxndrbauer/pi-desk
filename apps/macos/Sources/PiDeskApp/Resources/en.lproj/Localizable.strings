@@ -103,5 +103,28 @@
 "update.dismiss" = "Later";
 "update.disable" = "Disable";
 "update.check_now" = "Check Updates";
+"agent.title" = "Pi-Agent";
+"agent.subtitle" = "7-day metric history and threshold alerts via encrypted SSH tunnel";
+"agent.close" = "Close";
+"agent.checking" = "Checking status…";
+"agent.running" = "Running";
+"agent.stopped" = "Installed (stopped)";
+"agent.not_installed" = "Not installed";
+"agent.tunnel_label" = "SSH Tunnel";
+"agent.unsupported_arch" = "Unsupported architecture for prebuilt Pi-Agent: %@";
+"agent.docker_toggle" = "Grant Docker stats access (adds pidesk-agent to docker group)";
+"agent.install" = "Install Pi-Agent";
+"agent.update" = "Update / Reconfigure";
+"agent.installing" = "Installing…";
+"agent.uninstall" = "Uninstall";
+"agent.uninstall_confirm_title" = "Uninstall Pi-Agent from host?";
+"agent.history_alerts" = "History & Alerts";
+"agent.load_tunnel" = "Load via SSH Tunnel";
+"agent.tunnel_hint" = "Click 'Load via SSH Tunnel' to read 7-day history and alerts over your existing SSH session.";
+"agent.samples" = "Samples";
+"agent.avg_cpu" = "Avg CPU";
+"agent.max_cpu" = "Max CPU";
+"agent.max_temp" = "Max Temp";
+"agent.alerts" = "Threshold Alerts";
 
 

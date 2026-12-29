@@ -1,9 +1,10 @@
 use crate::backend::{HostBackend, TerminalSessionHandle};
 use async_trait::async_trait;
 use pidesk_domain::{
-    AlertEvent, BackendCapabilities, ContainerAction, DirectoryListing, DockerContainer,
-    DockerContainerDetails, GpioPin, GpioPinAction, HostProfile, LogLine, PiDeskError, ProcessInfo,
-    ProcessSignal, ServiceAction, SystemAction, SystemMetrics, SystemdService,
+    AgentInstallOptions, AgentStatus, AlertEvent, BackendCapabilities, ContainerAction,
+    DirectoryListing, DockerContainer, DockerContainerDetails, GpioPin, GpioPinAction, HostProfile,
+    LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
+    SystemdService,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -269,5 +270,47 @@ impl HostBackend for AgentBackend {
         Err(PiDeskError::UnsupportedCapability(
             "Use SSH mode for power actions".into(),
         ))
+    }
+
+    async fn get_agent_status(&self) -> Result<AgentStatus, PiDeskError> {
+        Ok(AgentStatus {
+            installed: true,
+            running: true,
+            version: None,
+            bind_addr: Some(format!("{}:{}", self.profile.hostname, self.profile.port)),
+            docker_access: true,
+            architecture: "unknown".into(),
+            supported: true,
+        })
+    }
+
+    async fn install_agent(
+        &self,
+        _options: AgentInstallOptions,
+        _sudo_password: Option<&str>,
+    ) -> Result<AgentStatus, PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability(
+            "Connect over SSH to install or update Pi-Agent".into(),
+        ))
+    }
+
+    async fn uninstall_agent(&self, _sudo_password: Option<&str>) -> Result<(), PiDeskError> {
+        Err(PiDeskError::UnsupportedCapability(
+            "Connect over SSH to uninstall Pi-Agent".into(),
+        ))
+    }
+
+    async fn fetch_agent_history(
+        &self,
+        _sudo_password: Option<&str>,
+    ) -> Result<Vec<SystemMetrics>, PiDeskError> {
+        self.fetch_history().await
+    }
+
+    async fn fetch_agent_alerts(
+        &self,
+        _sudo_password: Option<&str>,
+    ) -> Result<Vec<AlertEvent>, PiDeskError> {
+        self.fetch_alerts().await
     }
 }

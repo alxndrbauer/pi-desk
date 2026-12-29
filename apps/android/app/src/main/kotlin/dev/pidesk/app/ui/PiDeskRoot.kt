@@ -353,6 +353,11 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             onClick = { vm.selectToolsSubTab(ToolsSubTab.GPIO) },
                             text = { Text(stringResource(R.string.tab_gpio)) }
                         )
+                        Tab(
+                            selected = state.toolsSubTab == ToolsSubTab.AGENT,
+                            onClick = { vm.selectToolsSubTab(ToolsSubTab.AGENT) },
+                            text = { Text(stringResource(R.string.tab_agent)) }
+                        )
                     }
                     when (state.toolsSubTab) {
                         ToolsSubTab.TERMINAL -> TerminalScreen(
@@ -377,6 +382,17 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             pins = state.gpioPins,
                             onRefresh = vm::refreshGpio,
                             onAction = vm::performGpioAction
+                        )
+                        ToolsSubTab.AGENT -> AgentScreen(
+                            status = state.agentStatus,
+                            isInstalling = state.isInstallingAgent,
+                            isLoadingData = state.isLoadingAgentData,
+                            history = state.agentHistory,
+                            alerts = state.agentAlerts,
+                            onRefreshStatus = vm::refreshAgentStatus,
+                            onInstall = vm::installAgent,
+                            onUninstall = vm::uninstallAgent,
+                            onFetchData = vm::fetchAgentData
                         )
                     }
                 }

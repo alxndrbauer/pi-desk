@@ -1,5 +1,7 @@
 package dev.pidesk.app.data
 
+import dev.pidesk.app.model.AgentStatus
+import dev.pidesk.app.model.AlertEvent
 import dev.pidesk.app.model.ContainerAction
 import dev.pidesk.app.model.ContainerHealth
 import dev.pidesk.app.model.ContainerMount
@@ -75,6 +77,11 @@ interface HostSession {
     suspend fun listGpioPins(): List<GpioPin>
     suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction, sudoPassword: String? = null)
     suspend fun reboot(sudoPassword: String? = null)
+    suspend fun getAgentStatus(): AgentStatus
+    suspend fun installAgent(enableDockerGroup: Boolean, sudoPassword: String? = null): AgentStatus
+    suspend fun uninstallAgent(sudoPassword: String? = null)
+    suspend fun fetchAgentHistory(sudoPassword: String? = null): List<SystemMetrics>
+    suspend fun fetchAgentAlerts(sudoPassword: String? = null): List<AlertEvent>
     fun disconnect() {}
 }
 
@@ -475,6 +482,53 @@ class DemoHostSession(private val hostname: String) : HostSession {
     )
 
     override suspend fun listGpioPins(): List<GpioPin> = demoGpio.toList()
+
+    private var demoAgentInstalled = false
+    private var demoAgentDocker = false
+
+    override suspend fun getAgentStatus(): AgentStatus = AgentStatus(
+        installed = demoAgentInstalled,
+        running = demoAgentInstalled,
+        version = if (demoAgentInstalled) "0.1.0-beta.3" else null,
+        bindAddr = if (demoAgentInstalled) "127.0.0.1:9443" else null,
+        dockerAccess = demoAgentDocker,
+        architecture = "aarch64",
+        supported = true
+    )
+
+    override suspend fun installAgent(enableDockerGroup: Boolean, sudoPassword: String?): AgentStatus {
+        demoAgentInstalled = true
+        demoAgentDocker = enableDockerGroup
+        return getAgentStatus()
+    }
+
+    override suspend fun uninstallAgent(sudoPassword: String?) {
+        demoAgentInstalled = false
+        demoAgentDocker = false
+    }
+
+    override suspend fun fetchAgentHistory(sudoPassword: String?): List<SystemMetrics> {
+        val current = pollMetrics()
+        return (5 downTo 1).map { step ->
+            current.copy(
+                timestampUnixMs = current.timestampUnixMs - step * 60_000L,
+                cpuTotalPercent = (current.cpuTotalPercent - step * 2.5f).coerceAtLeast(8f),
+                socTempCelsius = current.socTempCelsius?.let { (it - step * 0.4f).coerceAtLeast(38f) }
+            )
+        } + current
+    }
+
+    override suspend fun fetchAgentAlerts(sudoPassword: String?): List<AlertEvent> = listOf(
+        AlertEvent(
+            id = "demo-temp-1",
+            severity = "warning",
+            metric = "soc_temp_celsius",
+            message = "SoC temperature reached 74.2°C during container build",
+            value = 74.2,
+            threshold = 70.0,
+            timestampUnixMs = System.currentTimeMillis() - 300_000L
+        )
+    )
 
     override suspend fun setGpioPin(bcmGpio: Int, action: GpioPinAction, sudoPassword: String?) {
         val idx = demoGpio.indexOfFirst { it.bcmGpio == bcmGpio }

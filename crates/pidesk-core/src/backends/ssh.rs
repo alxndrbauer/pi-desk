@@ -9,16 +9,17 @@ use crate::parsers::{
 };
 use async_trait::async_trait;
 use pidesk_domain::{
-    AuthMethod, BackendCapabilities, ContainerAction, ContainerHealth, DirectoryListing,
-    DockerContainer, DockerContainerDetails, GpioPin, GpioPinAction, HostKeyStatus, HostProfile,
-    LogLine, PiDeskError, ProcessInfo, ProcessSignal, ServiceAction, SystemAction, SystemMetrics,
-    SystemdService,
+    AgentInstallOptions, AgentStatus, AlertEvent, AuthMethod, BackendCapabilities, ContainerAction,
+    ContainerHealth, DirectoryListing, DockerContainer, DockerContainerDetails, GpioPin,
+    GpioPinAction, HostKeyStatus, HostProfile, LogLine, PiDeskError, ProcessInfo, ProcessSignal,
+    ServiceAction, SystemAction, SystemMetrics, SystemdService,
 };
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate};
 use russh::ChannelMsg;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
 
 /// Batched single-roundtrip shell probe to collect all telemetry over SSH.
@@ -122,6 +123,8 @@ pub struct SshBackend {
     expected_fingerprint: Option<String>,
     session: Mutex<Option<client::Handle<ClientHandler>>>,
     prev_snapshot: Mutex<Option<PrevSnapshot>>,
+    agent_token: Mutex<Option<String>>,
+    agent_bind_addr: Mutex<Option<String>>,
 }
 
 impl SshBackend {
@@ -137,6 +140,8 @@ impl SshBackend {
             expected_fingerprint,
             session: Mutex::new(None),
             prev_snapshot: Mutex::new(None),
+            agent_token: Mutex::new(None),
+            agent_bind_addr: Mutex::new(None),
         }
     }
 
@@ -153,6 +158,8 @@ impl SshBackend {
             expected_fingerprint,
             session: Mutex::new(None),
             prev_snapshot: Mutex::new(None),
+            agent_token: Mutex::new(None),
+            agent_bind_addr: Mutex::new(None),
         }
     }
 
@@ -183,6 +190,16 @@ impl SshBackend {
         &self,
         command: &str,
         stdin_data: Option<&[u8]>,
+    ) -> Result<(i32, String, String), PiDeskError> {
+        self.exec_command_with_stdin_timeout(command, stdin_data, Duration::from_secs(25))
+            .await
+    }
+
+    async fn exec_command_with_stdin_timeout(
+        &self,
+        command: &str,
+        stdin_data: Option<&[u8]>,
+        wait_timeout: Duration,
     ) -> Result<(i32, String, String), PiDeskError> {
         const MAX_CMD_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
         let mut channel = {
@@ -217,7 +234,7 @@ impl SshBackend {
         let mut stderr = Vec::new();
         let mut exit_code: Option<i32> = None;
 
-        let wait_res = tokio::time::timeout(Duration::from_secs(25), async {
+        let wait_res = tokio::time::timeout(wait_timeout, async {
             while let Some(msg) = channel.wait().await {
                 match msg {
                     ChannelMsg::Data { data } => {
@@ -709,6 +726,8 @@ impl HostBackend for SshBackend {
                 .disconnect(russh::Disconnect::ByApplication, "", "en")
                 .await;
         }
+        *self.agent_token.lock().await = None;
+        *self.agent_bind_addr.lock().await = None;
         Ok(())
     }
 
@@ -1352,5 +1371,517 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             });
         }
         Ok(())
+    }
+
+    async fn get_agent_status(&self) -> Result<AgentStatus, PiDeskError> {
+        let probe_cmd = concat!(
+            "printf 'ARCH=%s\\n' \"$(uname -m)\"\n",
+            "if [ -x /usr/local/bin/pidesk-agent ]; then echo 'INSTALLED=1'; else echo 'INSTALLED=0'; fi\n",
+            "if systemctl is-active --quiet pidesk-agent.service 2>/dev/null; then echo 'RUNNING=1'; else echo 'RUNNING=0'; fi\n",
+            "VER=$(/usr/local/bin/pidesk-agent --version 2>/dev/null | head -n1 || true)\n",
+            "printf 'VER=%s\\n' \"$VER\"\n",
+            "if id -nG pidesk-agent 2>/dev/null | tr ' ' '\\n' | grep -qx docker; then echo 'DOCKER=1'; else echo 'DOCKER=0'; fi\n",
+            "BIND=$(sed -n 's/^PIDESK_AGENT_BIND=//p' /etc/pidesk-agent.env 2>/dev/null | head -n1 || true)\n",
+            "printf 'BIND=%s\\n' \"$BIND\"\n"
+        );
+        let raw = self.exec_checked(probe_cmd).await?;
+        let mut status = parse_agent_status_output(&raw);
+        if status.installed && status.running && status.version.is_none() {
+            if let Some(bind) = status.bind_addr.as_deref() {
+                if let Ok((host, port)) = parse_loopback_bind_addr(bind) {
+                    if let Ok((200, body)) =
+                        self.agent_tunnel_get_raw(&host, port, "/api/v1/health", None).await
+                    {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+                            if let Some(v) = val.get("version").and_then(|v| v.as_str()) {
+                                let clean = v.trim();
+                                if !clean.is_empty() {
+                                    status.version = Some(clean.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(status)
+    }
+
+    async fn install_agent(
+        &self,
+        options: AgentInstallOptions,
+        sudo_password: Option<&str>,
+    ) -> Result<AgentStatus, PiDeskError> {
+        const INSTALL_SCRIPT: &str = include_str!("../../../../deploy/install-pidesk-agent.sh");
+
+        let validated_version = match options.version.as_deref() {
+            Some(v) => Some(validate_agent_version(v)?),
+            None => None,
+        };
+
+        let tmp_path = self
+            .exec_checked("TMP=$(mktemp /tmp/pidesk-agent-install.XXXXXX) && chmod 700 \"$TMP\" && printf '%s' \"$TMP\"")
+            .await?
+            .trim()
+            .to_string();
+        if tmp_path.is_empty() || !tmp_path.starts_with("/tmp/pidesk-agent-install.") {
+            return Err(PiDeskError::InvalidInput(
+                "Unexpected temporary installer path".into(),
+            ));
+        }
+
+        let write_cmd = format!("cat > {}", shell_escape_single(&tmp_path));
+        let write_res = self
+            .exec_command_with_stdin_timeout(
+                &write_cmd,
+                Some(INSTALL_SCRIPT.as_bytes()),
+                Duration::from_secs(20),
+            )
+            .await;
+        if let Err(err) = write_res {
+            let _ = self
+                .exec_command(&format!("rm -f -- {}", shell_escape_single(&tmp_path)))
+                .await;
+            return Err(err);
+        }
+
+        let mut script_args = Vec::new();
+        if let Some(ver) = validated_version {
+            script_args.push("--version".to_string());
+            script_args.push(shell_escape_single(&ver));
+        }
+        if options.enable_docker_group {
+            script_args.push("--enable-docker".to_string());
+        }
+        let ssh_user = self.profile.username.trim();
+        if !ssh_user.is_empty()
+            && ssh_user.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        {
+            script_args.push("--grant-user".to_string());
+            script_args.push(shell_escape_single(ssh_user));
+        }
+
+        let args_joined = script_args.join(" ");
+        let escaped_tmp = shell_escape_single(&tmp_path);
+        let run_res = if let Some(pw) = sudo_password {
+            let stdin_payload = format!("{pw}\n");
+            let cmd = format!("LC_ALL=C sudo -S -p '' bash {escaped_tmp} {args_joined}");
+            self.exec_command_with_stdin_timeout(
+                &cmd,
+                Some(stdin_payload.as_bytes()),
+                Duration::from_secs(120),
+            )
+            .await
+        } else {
+            let cmd = format!("LC_ALL=C sudo -n bash {escaped_tmp} {args_joined}");
+            self.exec_command_with_stdin_timeout(&cmd, None, Duration::from_secs(120))
+                .await
+        };
+
+        let _ = self
+            .exec_command(&format!("rm -f -- {escaped_tmp}"))
+            .await;
+
+        let (code, stdout, stderr) = run_res?;
+        if code != 0 {
+            let combined = format!("{stderr} {stdout}").to_ascii_lowercase();
+            if combined.contains("password") || combined.contains("sudo:") {
+                return Err(PiDeskError::SudoRequired("Install Pi-Agent".into()));
+            }
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
+            } else {
+                stdout.trim().to_string()
+            };
+            return Err(PiDeskError::CommandFailed {
+                exit_code: code,
+                stderr: detail,
+            });
+        }
+
+        *self.agent_token.lock().await = None;
+        *self.agent_bind_addr.lock().await = None;
+        let _ = self.load_agent_env(sudo_password).await;
+        self.get_agent_status().await
+    }
+
+    async fn uninstall_agent(&self, sudo_password: Option<&str>) -> Result<(), PiDeskError> {
+        let script = "systemctl disable --now pidesk-agent.service 2>/dev/null || true; \
+                      rm -f /etc/systemd/system/pidesk-agent.service /usr/local/bin/pidesk-agent /etc/pidesk-agent.env; \
+                      rm -rf /var/lib/pidesk-agent; \
+                      systemctl daemon-reload";
+        let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
+            let stdin_payload = format!("{pw}\n");
+            let cmd = format!("LC_ALL=C sudo -S -p '' sh -c {}", shell_escape_single(script));
+            self.exec_command_with_stdin(&cmd, Some(stdin_payload.as_bytes()))
+                .await?
+        } else {
+            let cmd = format!("LC_ALL=C sudo -n sh -c {}", shell_escape_single(script));
+            self.exec_command(&cmd).await?
+        };
+        if code != 0 {
+            let lower = stderr.to_ascii_lowercase();
+            if lower.contains("password") || lower.contains("sudo:") {
+                return Err(PiDeskError::SudoRequired("Uninstall Pi-Agent".into()));
+            }
+            return Err(PiDeskError::CommandFailed {
+                exit_code: code,
+                stderr: stderr.trim().to_string(),
+            });
+        }
+        *self.agent_token.lock().await = None;
+        *self.agent_bind_addr.lock().await = None;
+        Ok(())
+    }
+
+    async fn fetch_agent_history(
+        &self,
+        sudo_password: Option<&str>,
+    ) -> Result<Vec<SystemMetrics>, PiDeskError> {
+        let (host, port, token) = self.load_agent_env(sudo_password).await?;
+        let (status, body) = self
+            .agent_tunnel_get_raw(&host, port, "/api/v1/history", Some(&token))
+            .await?;
+        if status == 401 || status == 403 {
+            *self.agent_token.lock().await = None;
+            return Err(PiDeskError::AuthenticationFailed(
+                "Pi-Agent rejected Bearer token".into(),
+            ));
+        }
+        if !(200..300).contains(&status) {
+            return Err(PiDeskError::CommandFailed {
+                exit_code: status as i32,
+                stderr: body.trim().to_string(),
+            });
+        }
+        serde_json::from_str(&body)
+            .map_err(|e| PiDeskError::ParseError(format!("Invalid Pi-Agent history JSON: {e}")))
+    }
+
+    async fn fetch_agent_alerts(
+        &self,
+        sudo_password: Option<&str>,
+    ) -> Result<Vec<AlertEvent>, PiDeskError> {
+        let (host, port, token) = self.load_agent_env(sudo_password).await?;
+        let (status, body) = self
+            .agent_tunnel_get_raw(&host, port, "/api/v1/alerts", Some(&token))
+            .await?;
+        if status == 401 || status == 403 {
+            *self.agent_token.lock().await = None;
+            return Err(PiDeskError::AuthenticationFailed(
+                "Pi-Agent rejected Bearer token".into(),
+            ));
+        }
+        if !(200..300).contains(&status) {
+            return Err(PiDeskError::CommandFailed {
+                exit_code: status as i32,
+                stderr: body.trim().to_string(),
+            });
+        }
+        serde_json::from_str(&body)
+            .map_err(|e| PiDeskError::ParseError(format!("Invalid Pi-Agent alerts JSON: {e}")))
+    }
+}
+
+impl SshBackend {
+    async fn load_agent_env(
+        &self,
+        sudo_password: Option<&str>,
+    ) -> Result<(String, u16, String), PiDeskError> {
+        if let (Some(tok), Some(bind)) = (
+            self.agent_token.lock().await.clone(),
+            self.agent_bind_addr.lock().await.clone(),
+        ) {
+            let (host, port) = parse_loopback_bind_addr(&bind)?;
+            return Ok((host, port, tok));
+        }
+
+        let (direct_code, direct_out, _) = self
+            .exec_command("cat /etc/pidesk-agent.env 2>/dev/null")
+            .await?;
+        let raw_env = if direct_code == 0 && direct_out.contains("PIDESK_AGENT_TOKEN=") {
+            direct_out
+        } else {
+            let (scode, sout, sstderr) = if let Some(pw) = sudo_password {
+                let stdin_payload = format!("{pw}\n");
+                self.exec_command_with_stdin(
+                    "LC_ALL=C sudo -S -p '' cat /etc/pidesk-agent.env",
+                    Some(stdin_payload.as_bytes()),
+                )
+                .await?
+            } else {
+                self.exec_command("LC_ALL=C sudo -n cat /etc/pidesk-agent.env")
+                    .await?
+            };
+            if scode != 0 {
+                let lower = sstderr.to_ascii_lowercase();
+                if lower.contains("password") || lower.contains("sudo:") || lower.contains("permission")
+                {
+                    return Err(PiDeskError::SudoRequired("Read Pi-Agent token".into()));
+                }
+                return Err(PiDeskError::CommandFailed {
+                    exit_code: scode,
+                    stderr: sstderr.trim().to_string(),
+                });
+            }
+            sout
+        };
+
+        let mut token: Option<String> = None;
+        let mut bind = "127.0.0.1:9443".to_string();
+        for line in raw_env.lines() {
+            let trimmed = line.trim();
+            if let Some(v) = trimmed.strip_prefix("PIDESK_AGENT_TOKEN=") {
+                let clean = v.trim();
+                if !clean.is_empty() {
+                    token = Some(clean.to_string());
+                }
+            } else if let Some(v) = trimmed.strip_prefix("PIDESK_AGENT_BIND=") {
+                let clean = v.trim();
+                if !clean.is_empty() {
+                    bind = clean.to_string();
+                }
+            }
+        }
+        let token = token.ok_or_else(|| {
+            PiDeskError::ParseError("PIDESK_AGENT_TOKEN missing in /etc/pidesk-agent.env".into())
+        })?;
+        let (host, port) = parse_loopback_bind_addr(&bind)?;
+        *self.agent_token.lock().await = Some(token.clone());
+        *self.agent_bind_addr.lock().await = Some(bind);
+        Ok((host, port, token))
+    }
+
+    async fn agent_tunnel_get_raw(
+        &self,
+        bind_host: &str,
+        bind_port: u16,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<(u16, String), PiDeskError> {
+        if path.contains(['\r', '\n']) || token.is_some_and(|t| t.contains(['\r', '\n'])) {
+            return Err(PiDeskError::InvalidInput(
+                "Invalid control characters in Pi-Agent tunnel request".into(),
+            ));
+        }
+
+        let channel = {
+            let guard = self.session.lock().await;
+            let handle = guard
+                .as_ref()
+                .ok_or_else(|| PiDeskError::ConnectionFailed("SSH session not connected".into()))?;
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                handle.channel_open_direct_tcpip(bind_host, bind_port as u32, "127.0.0.1", 0),
+            )
+            .await
+            .map_err(|_| {
+                PiDeskError::ConnectionFailed("SSH tunnel to Pi-Agent timed out after 10s".into())
+            })?
+            .map_err(|e| {
+                PiDeskError::ConnectionFailed(format!("Failed to open SSH tunnel to Pi-Agent: {e}"))
+            })?
+        };
+
+        let mut stream = channel.into_stream();
+        let auth_header = token
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: {bind_host}:{bind_port}\r\n{auth_header}Connection: close\r\n\r\n"
+        );
+
+        let buf = tokio::time::timeout(Duration::from_secs(15), async {
+            stream
+                .write_all(req.as_bytes())
+                .await
+                .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+            let _ = stream.flush().await;
+
+            let mut buf = Vec::new();
+            let mut chunk = [0_u8; 8192];
+            loop {
+                let n = stream
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|e| PiDeskError::ConnectionFailed(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                if buf.len() + n > 8 * 1024 * 1024 {
+                    return Err(PiDeskError::ParseError(
+                        "Pi-Agent response exceeded 8 MiB limit".into(),
+                    ));
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            Ok::<Vec<u8>, PiDeskError>(buf)
+        })
+        .await
+        .map_err(|_| PiDeskError::ConnectionFailed("Timed out reading Pi-Agent response".into()))??;
+
+        let raw = String::from_utf8_lossy(&buf);
+        let (head, body) = raw
+            .split_once("\r\n\r\n")
+            .ok_or_else(|| PiDeskError::ParseError("Malformed HTTP response from Pi-Agent".into()))?;
+        let status_code = head
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        Ok((status_code, body.to_string()))
+    }
+}
+
+fn validate_agent_version(raw: &str) -> Result<String, PiDeskError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(PiDeskError::InvalidInput("Invalid Pi-Agent version tag".into()));
+    }
+    let Some(rest) = trimmed.strip_prefix('v') else {
+        return Err(PiDeskError::InvalidInput(
+            "Version tag must start with 'v' (e.g. v0.1.0-beta.3)".into(),
+        ));
+    };
+    let (core, pre) = match rest.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (rest, None),
+    };
+    if core.is_empty()
+        || !core.split('.').all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(PiDeskError::InvalidInput("Invalid SemVer core in version tag".into()));
+    }
+    if let Some(p) = pre {
+        if p.is_empty()
+            || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
+            return Err(PiDeskError::InvalidInput("Invalid prerelease in version tag".into()));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_loopback_bind_addr(raw: &str) -> Result<(String, u16), PiDeskError> {
+    let trimmed = raw.trim();
+    let (host, port_str) = if let Some(rest) = trimmed.strip_prefix('[') {
+        let (h, p) = rest
+            .split_once("]:")
+            .ok_or_else(|| PiDeskError::InvalidInput("Invalid IPv6 Pi-Agent bind address".into()))?;
+        (h, p)
+    } else {
+        trimmed
+            .rsplit_once(':')
+            .ok_or_else(|| PiDeskError::InvalidInput("Invalid Pi-Agent bind address".into()))?
+    };
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| PiDeskError::InvalidInput("Invalid Pi-Agent port".into()))?;
+    if port == 0 {
+        return Err(PiDeskError::InvalidInput("Pi-Agent port must be non-zero".into()));
+    }
+    let normalized_host = match host.trim().to_ascii_lowercase().as_str() {
+        "127.0.0.1" | "0.0.0.0" => "127.0.0.1".to_string(),
+        "localhost" => "localhost".to_string(),
+        "::1" | "::" => "::1".to_string(),
+        _ => {
+            return Err(PiDeskError::InvalidInput(format!(
+                "Refusing SSH tunnel to non-loopback Pi-Agent address: {host}"
+            )))
+        }
+    };
+    Ok((normalized_host, port))
+}
+
+fn parse_agent_status_output(raw: &str) -> AgentStatus {
+    let mut arch = String::new();
+    let mut installed = false;
+    let mut running = false;
+    let mut version: Option<String> = None;
+    let mut docker_access = false;
+    let mut bind_addr: Option<String> = None;
+
+    for line in raw.lines() {
+        if let Some(v) = line.strip_prefix("ARCH=") {
+            arch = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("INSTALLED=") {
+            installed = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("RUNNING=") {
+            running = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("VER=") {
+            let clean = v.trim().strip_prefix("pidesk-agent ").unwrap_or(v.trim()).trim();
+            if !clean.is_empty() {
+                version = Some(clean.to_string());
+            }
+        } else if let Some(v) = line.strip_prefix("DOCKER=") {
+            docker_access = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("BIND=") {
+            let clean = v.trim();
+            if !clean.is_empty() {
+                bind_addr = Some(clean.to_string());
+            }
+        }
+    }
+
+    if installed && bind_addr.is_none() {
+        bind_addr = Some("127.0.0.1:9443".to_string());
+    }
+    let supported = matches!(arch.as_str(), "aarch64" | "arm64" | "x86_64" | "amd64");
+    AgentStatus {
+        installed,
+        running,
+        version,
+        bind_addr,
+        docker_access,
+        architecture: if arch.is_empty() { "unknown".into() } else { arch },
+        supported,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_agent_version_tags() {
+        assert_eq!(validate_agent_version("v0.1.0-beta.3").unwrap(), "v0.1.0-beta.3");
+        assert_eq!(validate_agent_version(" v1.2.3 ").unwrap(), "v1.2.3");
+        assert!(validate_agent_version("0.1.0").is_err());
+        assert!(validate_agent_version("v0.1.0;rm -rf /").is_err());
+        assert!(validate_agent_version("").is_err());
+    }
+
+    #[test]
+    fn validates_loopback_bind_addresses() {
+        assert_eq!(
+            parse_loopback_bind_addr("127.0.0.1:9443").unwrap(),
+            ("127.0.0.1".into(), 9443)
+        );
+        assert_eq!(
+            parse_loopback_bind_addr("0.0.0.0:9443").unwrap(),
+            ("127.0.0.1".into(), 9443)
+        );
+        assert_eq!(
+            parse_loopback_bind_addr("[::1]:9443").unwrap(),
+            ("::1".into(), 9443)
+        );
+        assert!(parse_loopback_bind_addr("192.168.1.50:9443").is_err());
+        assert!(parse_loopback_bind_addr("127.0.0.1:0").is_err());
+    }
+
+    #[test]
+    fn parses_agent_status_probe() {
+        let raw = "ARCH=aarch64\nINSTALLED=1\nRUNNING=1\nVER=pidesk-agent 0.1.0-beta.3\nDOCKER=1\nBIND=127.0.0.1:9443\n";
+        let st = parse_agent_status_output(raw);
+        assert!(st.installed);
+        assert!(st.running);
+        assert_eq!(st.version.as_deref(), Some("0.1.0-beta.3"));
+        assert_eq!(st.bind_addr.as_deref(), Some("127.0.0.1:9443"));
+        assert!(st.docker_access);
+        assert_eq!(st.architecture, "aarch64");
+        assert!(st.supported);
     }
 }
