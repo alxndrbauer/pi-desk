@@ -51,7 +51,7 @@ APP_VERSION="${PIDESK_VERSION:-}"
 if [[ -z "$APP_VERSION" ]]; then
   APP_VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)"
 fi
-APP_VERSION="${APP_VERSION:-0.1.0-beta.5}"
+APP_VERSION="${APP_VERSION:-0.1.0-beta.6}"
 if [[ "$IS_DEV" == true && "$APP_VERSION" != *-dev ]]; then
   APP_VERSION="${APP_VERSION}-dev"
 fi

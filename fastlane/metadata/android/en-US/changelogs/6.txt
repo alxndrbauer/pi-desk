@@ -1,0 +1,4 @@
+Beta 6 (v0.1.0-beta.6):
+- Material You dynamic colors enabled by default on Android 12+ with a toggle in the new Appearance sheet
+- Floating pill bottom navigation dock with icon badges and smooth Material 3 Expressive animations
+- Cleaner top bar with direct host switcher, proper icons across all screens, pill search bars, segmented controls, and chart time-range labels
