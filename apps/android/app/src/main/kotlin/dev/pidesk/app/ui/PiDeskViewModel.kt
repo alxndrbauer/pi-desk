@@ -96,6 +96,7 @@ data class PiDeskUiState(
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
     val availableUpdate: AvailableUpdate? = null,
     val updateCheckEnabled: Boolean = true,
     val pendingHostKeyPrompt: HostKeyPrompt? = null,
@@ -120,6 +121,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 themeMode = runCatching {
                     ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
                 }.getOrDefault(ThemeMode.SYSTEM),
+                dynamicColor = prefs.getBoolean("dynamic_color", true),
                 updateCheckEnabled = BuildConfig.ENABLE_UPDATE_CHECK && prefs.getBoolean("update_check_enabled", true)
             )
         }
@@ -255,8 +257,17 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             ThemeMode.DARK -> ThemeMode.LIGHT
             ThemeMode.LIGHT -> ThemeMode.SYSTEM
         }
-        prefs.edit().putString("theme_mode", next.name).apply()
-        _uiState.update { it.copy(themeMode = next) }
+        setThemeMode(next)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        prefs.edit().putBoolean("dynamic_color", enabled).apply()
+        _uiState.update { it.copy(dynamicColor = enabled) }
     }
 
     fun clearError() {

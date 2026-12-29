@@ -2,6 +2,7 @@ package dev.pidesk.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +14,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,20 +29,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.pidesk.app.R
 import dev.pidesk.app.model.AgentStatus
 import dev.pidesk.app.model.AlertEvent
 import dev.pidesk.app.model.SystemMetrics
+import dev.pidesk.app.ui.components.MetadataTile
 import dev.pidesk.app.ui.components.PiCard
 import dev.pidesk.app.ui.components.PillBadge
 import dev.pidesk.app.ui.components.StatusDot
-import dev.pidesk.app.ui.theme.PiAmber
-import dev.pidesk.app.ui.theme.PiBlue
-import dev.pidesk.app.ui.theme.PiGreen
-import dev.pidesk.app.ui.theme.PiRed
+import dev.pidesk.app.ui.theme.PiDeskThemeDefaults
+import dev.pidesk.app.ui.theme.tabularMono
 import java.util.Locale
 
 @Composable
@@ -55,15 +56,18 @@ fun AgentScreen(
     onRefreshStatus: () -> Unit,
     onInstall: (Boolean) -> Unit,
     onUninstall: () -> Unit,
-    onFetchData: () -> Unit
+    onFetchData: () -> Unit,
+    bottomContentPadding: Dp = 16.dp
 ) {
+    val semantic = PiDeskThemeDefaults.semantic
     var enableDocker by remember(status?.dockerAccess) { mutableStateOf(status?.dockerAccess ?: false) }
     var confirmUninstall by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -80,8 +84,8 @@ fun AgentScreen(
                         ) {
                             StatusDot(
                                 color = when {
-                                    status?.running == true -> PiGreen
-                                    status?.installed == true -> PiAmber
+                                    status?.running == true -> semantic.ok
+                                    status?.installed == true -> semantic.warn
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                 },
                                 size = 10.dp
@@ -106,7 +110,7 @@ fun AgentScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         status?.version?.let { ver ->
-                            PillBadge(text = "v$ver", color = PiBlue)
+                            PillBadge(text = "v$ver", color = MaterialTheme.colorScheme.primary)
                         }
                         status?.architecture?.let { arch ->
                             PillBadge(text = arch, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -116,7 +120,7 @@ fun AgentScreen(
                     status?.bindAddr?.let { bind ->
                         Text(
                             text = "$bind (${stringResource(R.string.agent_tunnel_label)})",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = MaterialTheme.typography.bodySmall.tabularMono(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -125,7 +129,7 @@ fun AgentScreen(
                         Text(
                             text = statusError,
                             style = MaterialTheme.typography.bodySmall,
-                            color = PiAmber
+                            color = semantic.warn
                         )
                     }
 
@@ -133,7 +137,7 @@ fun AgentScreen(
                         Text(
                             text = stringResource(R.string.agent_unsupported_arch, status.architecture),
                             style = MaterialTheme.typography.bodySmall,
-                            color = PiAmber
+                            color = semantic.warn
                         )
                     }
 
@@ -145,7 +149,9 @@ fun AgentScreen(
                         Text(
                             text = stringResource(R.string.agent_docker_toggle),
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         Switch(
                             checked = enableDocker,
@@ -175,11 +181,15 @@ fun AgentScreen(
                             }
                         }
                         if (status?.installed == true) {
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = { confirmUninstall = true },
-                                enabled = !isInstalling
+                                enabled = !isInstalling,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                )
                             ) {
-                                Text(stringResource(R.string.agent_uninstall), color = PiRed)
+                                Text(stringResource(R.string.agent_uninstall))
                             }
                         }
                     }
@@ -201,7 +211,7 @@ fun AgentScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = onFetchData,
                                 enabled = !isLoadingData
                             ) {
@@ -224,34 +234,34 @@ fun AgentScreen(
                             val maxCpu = history.maxOf { it.cpuTotalPercent.toDouble() }
                             val maxTemp = history.mapNotNull { it.socTempCelsius?.toDouble() }.maxOrNull()
                             val tempLabel = maxTemp?.let { String.format(Locale.US, "%.1f°C", it) } ?: "n/a"
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        "${stringResource(R.string.agent_samples)}: ${history.size}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                    MetadataTile(
+                                        label = stringResource(R.string.agent_samples),
+                                        value = history.size.toString(),
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text(
-                                        "${stringResource(R.string.agent_avg_cpu)}: ${String.format(Locale.US, "%.1f%%", avgCpu)}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                    MetadataTile(
+                                        label = stringResource(R.string.agent_avg_cpu),
+                                        value = String.format(Locale.US, "%.1f%%", avgCpu),
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        "${stringResource(R.string.agent_max_cpu)}: ${String.format(Locale.US, "%.1f%%", maxCpu)}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                    MetadataTile(
+                                        label = stringResource(R.string.agent_max_cpu),
+                                        value = String.format(Locale.US, "%.1f%%", maxCpu),
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text(
-                                        "${stringResource(R.string.agent_max_temp)}: $tempLabel",
-                                        style = MaterialTheme.typography.bodySmall,
+                                    MetadataTile(
+                                        label = stringResource(R.string.agent_max_temp),
+                                        value = tempLabel,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -270,14 +280,14 @@ fun AgentScreen(
                     ) {
                         PillBadge(
                             text = alert.severity.uppercase(Locale.US),
-                            color = if (alert.severity == "critical") PiRed else PiAmber
+                            color = if (alert.severity == "critical") semantic.critical else semantic.warn
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(alert.message, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "${alert.metric}: ${String.format(Locale.US, "%.1f", alert.value)} (${String.format(Locale.US, "%.1f", alert.threshold)})",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                style = MaterialTheme.typography.labelSmall.tabularMono(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -296,7 +306,7 @@ fun AgentScreen(
                     confirmUninstall = false
                     onUninstall()
                 }) {
-                    Text(stringResource(R.string.agent_uninstall), color = PiRed)
+                    Text(stringResource(R.string.agent_uninstall), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {

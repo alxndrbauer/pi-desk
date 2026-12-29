@@ -112,4 +112,19 @@
     <string name="local_network_permission_allow">Allow</string>
     <string name="action_show">Show</string>
     <string name="action_hide">Hide</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="theme_mode_label">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="dynamic_color_title">Material You</string>
+    <string name="dynamic_color_subtitle">Adapt colors to your system wallpaper</string>
+    <string name="dynamic_color_unsupported">Requires Android 12 or newer</string>
+    <string name="hosts_title">Hosts</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_export_import">Export / Import</string>
+    <string name="action_appearance">Appearance</string>
+    <string name="action_switch_host">Switch host</string>
+    <string name="chart_now">Now</string>
+    <string name="chart_collecting">Collecting…</string>
 </resources>
