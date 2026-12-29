@@ -1,0 +1,4 @@
+Beta 3 (v0.1.0-beta.3):
+- Resolve discovered LAN devices directly via Android NsdManager (fixes popup timeout with VPN DNS)
+- Improve Android 8+ compatibility (API-26 key reader and UniFFI bindings) and async disconnect
+- Harden SSH channel timeouts, keepalives, sudo locale, and memory cleanup

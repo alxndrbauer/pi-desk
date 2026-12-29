@@ -1,0 +1,4 @@
+Beta 3 (v0.1.0-beta.3):
+- Gefundene LAN-Geräte direkt über Android NsdManager auflösen (behebt Popup-Timeout bei VPN-DNS)
+- Android-8+-Kompatibilität (Key-Reader, UniFFI-Bindings) und asynchrones Trennen verbessert
+- SSH-Timeouts, Keepalives, sudo-Spracheinstellung und Speicher-Bereinigung gehärtet

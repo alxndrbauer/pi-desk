@@ -38,7 +38,7 @@ jobs:
 
       - name: Build & Sign macOS App Bundle
         env:
-          PIDESK_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.2' }}
+          PIDESK_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.3' }}
           PIDESK_BUILD_NUMBER: ${{ github.run_number }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
@@ -94,7 +94,7 @@ jobs:
           ./scripts/build-android-ffi.sh
       - name: Build Android Release APK
         env:
-          RAW_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.2' }}
+          RAW_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-beta.3' }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

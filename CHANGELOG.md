@@ -4,7 +4,7 @@ All notable changes to Pi-Desk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0-beta.3] - 2026-12-29
 
 ### Security
 - Enforce CRLF/newline rejection on `AgentBackend` request paths, hostnames, and bearer tokens
@@ -21,6 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Guard macOS polling updates against stale `Task.detached` results after host switches
 - Add `video` and `gpio` group setup, recursive state-dir `chown`, and `raspi-gpio` fallback for `pidesk-agent`
 - Run `cargo clippy -- -D warnings` and Android `lintGithubDebug` in CI
+- Resolve discovered Android LAN hosts directly via NsdManager (API 26 to 34+), exclude VPN interfaces from local IPv4 detection, clean Avahi MAC suffixes, and prefill SSH ports
+- Make generated UniFFI Kotlin bindings API-26 compatible (android_cleaner and java_8_compatible)
+- Split GitHub Pages deployment into separate build and deploy jobs
 
 ## [0.1.0-beta.2] - 2026-12-28
 
