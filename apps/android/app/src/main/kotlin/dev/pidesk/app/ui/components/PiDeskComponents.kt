@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pidesk.app.R
+import dev.pidesk.app.model.ChartSample
+import dev.pidesk.app.model.HistoryRange
+import dev.pidesk.app.model.bucketTimeSeries
 import dev.pidesk.app.ui.theme.tabularMono
 import java.time.Instant
 import java.time.ZoneId
@@ -362,6 +365,171 @@ private fun formatDurationWindow(totalSeconds: Long): String {
         hours > 0 -> if (mins > 0) "${hours}h ${mins}m" else "${hours}h"
         mins > 0 -> if (secs > 0) "${mins}m ${secs}s" else "${mins}m"
         else -> "${secs}s"
+    }
+}
+
+@Composable
+fun HistoryAreaChart(
+    samples: List<ChartSample>,
+    range: HistoryRange,
+    min: Float,
+    max: Float,
+    lineColor: Color,
+    minLabel: String,
+    maxLabel: String,
+    height: Dp = 88.dp,
+    modifier: Modifier = Modifier
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val nowMs = samples.maxOfOrNull { it.timestampMs } ?: System.currentTimeMillis()
+    val segments = bucketTimeSeries(samples = samples, nowMs = nowMs, range = range)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height)
+        ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(height)) {
+                clipRect {
+                    listOf(0.12f, 0.5f, 0.88f).forEach { frac ->
+                        val y = size.height * frac
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+                    // Midpoint vertical guide matching midTickLabel
+                    drawLine(
+                        color = gridColor.copy(alpha = 0.25f),
+                        start = Offset(size.width * 0.5f, 0f),
+                        end = Offset(size.width * 0.5f, size.height),
+                        strokeWidth = 1f
+                    )
+
+                    if (segments.isEmpty()) return@clipRect
+
+                    val dataRange = (max - min).coerceAtLeast(1f)
+                    val lastSegIdx = segments.lastIndex
+
+                    segments.forEachIndexed { segIdx, seg ->
+                        val offsets = seg.map { pt ->
+                            val x = pt.normalizedX * size.width
+                            val norm = ((pt.value - min) / dataRange).coerceIn(0f, 1f)
+                            val y = size.height - norm * size.height
+                            Offset(x, y)
+                        }
+
+                        if (offsets.size == 1) {
+                            val pt = offsets.first()
+                            drawCircle(
+                                color = lineColor.copy(alpha = 0.22f),
+                                radius = if (segIdx == lastSegIdx) 9f else 6f,
+                                center = pt
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = if (segIdx == lastSegIdx) 4.5f else 3f,
+                                center = pt
+                            )
+                        } else {
+                            val linePath = Path()
+                            val fillPath = Path()
+                            linePath.moveTo(offsets.first().x, offsets.first().y)
+                            fillPath.moveTo(offsets.first().x, size.height)
+                            fillPath.lineTo(offsets.first().x, offsets.first().y)
+
+                            for (i in 0 until offsets.lastIndex) {
+                                val p0 = offsets[i]
+                                val p1 = offsets[i + 1]
+                                val midX = (p0.x + p1.x) / 2f
+                                linePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                                fillPath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                            }
+                            fillPath.lineTo(offsets.last().x, size.height)
+                            fillPath.close()
+
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f)),
+                                    startY = 0f,
+                                    endY = size.height
+                                )
+                            )
+                            drawPath(
+                                path = linePath,
+                                color = lineColor,
+                                style = Stroke(width = 3.5f, cap = StrokeCap.Round)
+                            )
+
+                            if (segIdx == lastSegIdx) {
+                                val last = offsets.last()
+                                drawCircle(
+                                    color = lineColor.copy(alpha = 0.22f),
+                                    radius = 9f,
+                                    center = last
+                                )
+                                drawCircle(
+                                    color = lineColor,
+                                    radius = 4.5f,
+                                    center = last
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = maxLabel,
+                style = MaterialTheme.typography.labelSmall.tabularMono().copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 2.dp, top = 1.dp)
+            )
+            Text(
+                text = minLabel,
+                style = MaterialTheme.typography.labelSmall.tabularMono().copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 2.dp, bottom = 1.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = range.startTickLabel,
+                style = MaterialTheme.typography.labelSmall.tabularMono().copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = range.midTickLabel,
+                style = MaterialTheme.typography.labelSmall.tabularMono().copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = stringResource(R.string.chart_now),
+                style = MaterialTheme.typography.labelSmall.tabularMono().copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 

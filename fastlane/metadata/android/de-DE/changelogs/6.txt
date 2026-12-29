@@ -1,4 +1,4 @@
 Beta 6 (v0.1.0-beta.6):
 - Material You (dynamische Systemfarben) ab Android 12+ standardmäßig aktiv und im neuen Darstellungs-Menü umschaltbar
 - Schwebende untere Pill-Navigationsleiste mit Icon-Badges und flüssigen Material-3-Expressive-Animationen
-- Aufgeräumte Top-Bar mit direktem Host-Wechsel, passenden Icons auf allen Screens, Pill-Suchleisten, Segmented Controls und Zeitraum-Anzeige in Diagrammen
+- Aufgeräumte Top-Bar mit direktem Host-Wechsel, passenden Icons auf allen Screens, Pill-Suchleisten, Segmented Controls und 15m/1h/6h/24h-Verlaufsdiagrammen

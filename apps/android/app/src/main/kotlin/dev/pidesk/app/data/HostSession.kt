@@ -82,6 +82,7 @@ interface HostSession {
     suspend fun uninstallAgent(sudoPassword: String? = null)
     suspend fun fetchAgentHistory(sudoPassword: String? = null): List<SystemMetrics>
     suspend fun fetchAgentAlerts(sudoPassword: String? = null): List<AlertEvent>
+    suspend fun initialHistory(): List<SystemMetrics> = emptyList()
     fun disconnect() {}
 }
 
@@ -507,15 +508,53 @@ class DemoHostSession(private val hostname: String) : HostSession {
         demoAgentDocker = false
     }
 
+    override suspend fun initialHistory(): List<SystemMetrics> = generateDemoHistory(System.currentTimeMillis())
+
     override suspend fun fetchAgentHistory(sudoPassword: String?): List<SystemMetrics> {
-        val current = pollMetrics()
-        return (5 downTo 1).map { step ->
-            current.copy(
-                timestampUnixMs = current.timestampUnixMs - step * 60_000L,
-                cpuTotalPercent = (current.cpuTotalPercent - step * 2.5f).coerceAtLeast(8f),
-                socTempCelsius = current.socTempCelsius?.let { (it - step * 0.4f).coerceAtLeast(38f) }
+        val now = System.currentTimeMillis()
+        return generateDemoHistory(now) + pollMetrics()
+    }
+
+    private fun generateDemoHistory(nowMs: Long): List<SystemMetrics> {
+        val out = ArrayList<SystemMetrics>(340)
+        // 5-minute buckets from -24h to -1h (276 points), then 1-minute buckets from -60m to -1m (60 points)
+        val minuteOffsets = (1440 downTo 65 step 5).toList() + (60 downTo 1).toList()
+        for (minsAgo in minuteOffsets) {
+            val ts = nowMs - minsAgo * 60_000L
+            val hrsAgo = minsAgo / 60.0
+            val diurnal = sin((24.0 - hrsAgo) / 24.0 * Math.PI * 2.0) * 6.0
+            val wave = sin(minsAgo * 0.23) * 8.0 + cos(minsAgo * 0.09) * 5.0
+            // Realistic temporary workload spikes (~35m ago & ~4h ago)
+            val recentSpike = if (minsAgo in 28..42) (1.0 - abs(minsAgo - 35) / 8.0) * 34.0 else 0.0
+            val olderSpike = if (minsAgo in 225..255) (1.0 - abs(minsAgo - 240) / 16.0) * 40.0 else 0.0
+            val cpu = (31.0 + diurnal + wave + recentSpike + olderSpike).coerceIn(9.0, 89.0).toFloat()
+            val temp = (49.5f + (cpu - 30f) * 0.24f + cos(minsAgo * 0.15).toFloat() * 1.1f).coerceIn(40f, 76f)
+            val rxRate = (2_200_000.0 + abs(sin(minsAgo * 0.19)) * 7_500_000.0 + recentSpike * 180_000.0 + olderSpike * 210_000.0)
+            val txRate = (380_000.0 + abs(cos(minsAgo * 0.13)) * 1_600_000.0 + recentSpike * 35_000.0)
+            val ramUsed = (4_050_000_000.0 + sin(minsAgo * 0.11) * 240_000_000.0 + recentSpike * 14_000_000.0).toLong()
+
+            out.add(
+                SystemMetrics(
+                    timestampUnixMs = ts,
+                    cpuTotalPercent = cpu,
+                    cpuPerCorePercent = listOf(cpu, cpu, cpu, cpu),
+                    loadAvg1m = (0.65f + cpu / 80f),
+                    loadAvg5m = 0.72f,
+                    loadAvg15m = 0.65f,
+                    ramUsedBytes = ramUsed,
+                    ramTotalBytes = 8_589_934_592L,
+                    disks = listOf(DiskUsage("/", "/dev/nvme0n1p2", 256_000_000_000L, 84_600_000_000L, 171_400_000_000L, 33.05f)),
+                    network = listOf(NetworkInterfaceStats("eth0", rxTotal, txTotal, rxRate, txRate)),
+                    socTempCelsius = temp,
+                    throttling = ThrottlingStatus(0, underVoltageNow = false, throttledNow = false),
+                    uptimeSeconds = 14 * 86400L + 6 * 3600L,
+                    hostname = hostname,
+                    osPrettyName = "Debian GNU/Linux 12 (bookworm)",
+                    architecture = "aarch64"
+                )
             )
-        } + current
+        }
+        return out
     }
 
     override suspend fun fetchAgentAlerts(sudoPassword: String?): List<AlertEvent> = listOf(

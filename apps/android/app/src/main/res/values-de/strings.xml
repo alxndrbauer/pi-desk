@@ -127,4 +127,5 @@
     <string name="action_switch_host">Host wechseln</string>
     <string name="chart_now">Jetzt</string>
     <string name="chart_collecting">Sammle…</string>
+    <string name="history_live_hint">Live-Sitzung · Pi-Agent für 24h/7d-Historie</string>
 </resources>

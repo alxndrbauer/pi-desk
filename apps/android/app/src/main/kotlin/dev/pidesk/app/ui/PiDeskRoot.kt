@@ -350,6 +350,13 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                 errorMessage = state.errorMessage,
                                 onRetry = vm::retryConnect,
                                 onNavigateTab = vm::selectTab,
+                                historyRange = state.historyRange,
+                                onSelectHistoryRange = vm::selectHistoryRange,
+                                showAgentHistoryHint = state.selectedHost?.mode != ConnectionMode.DEMO && !state.hasAgentHistory,
+                                onOpenAgentTab = {
+                                    vm.selectTab(NavTab.TOOLS)
+                                    vm.selectToolsSubTab(ToolsSubTab.AGENT)
+                                },
                                 bottomContentPadding = bottomClearance
                             )
                             NavTab.PROCESSES -> ProcessesScreen(

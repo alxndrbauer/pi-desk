@@ -3,6 +3,7 @@ package dev.pidesk.app.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +22,9 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,11 +40,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.pidesk.app.R
+import dev.pidesk.app.model.ChartSample
 import dev.pidesk.app.model.ContainerState
 import dev.pidesk.app.model.DockerContainer
+import dev.pidesk.app.model.HistoryRange
 import dev.pidesk.app.model.ProcessInfo
 import dev.pidesk.app.model.SystemMetrics
-import dev.pidesk.app.ui.components.GradientAreaSparkline
+import dev.pidesk.app.ui.components.HistoryAreaChart
 import dev.pidesk.app.ui.components.PiCard
 import dev.pidesk.app.ui.components.PillBadge
 import dev.pidesk.app.ui.components.RingGauge
@@ -66,6 +72,10 @@ fun OverviewScreen(
     errorMessage: String? = null,
     onRetry: () -> Unit = {},
     onNavigateTab: (NavTab) -> Unit = {},
+    historyRange: HistoryRange = HistoryRange.H1,
+    onSelectHistoryRange: (HistoryRange) -> Unit = {},
+    showAgentHistoryHint: Boolean = false,
+    onOpenAgentTab: () -> Unit = {},
     bottomContentPadding: Dp = 16.dp
 ) {
     val semantic = PiDeskThemeDefaults.semantic
@@ -118,6 +128,42 @@ fun OverviewScreen(
             )
         }
 
+        // History Range Selector
+        val ranges = HistoryRange.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ranges.forEachIndexed { index, range ->
+                SegmentedButton(
+                    selected = historyRange == range,
+                    onClick = { onSelectHistoryRange(range) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = ranges.size),
+                    label = { Text(range.label, maxLines = 1) }
+                )
+            }
+        }
+
+        if (showAgentHistoryHint) {
+            val oldestTs = history.firstOrNull()?.timestampUnixMs
+            val latestTs = history.lastOrNull()?.timestampUnixMs
+            val spanMs = if (oldestTs != null && latestTs != null) latestTs - oldestTs else 0L
+            if (spanMs < historyRange.durationMs / 2L) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenAgentTab),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.history_live_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
         // CPU Card
         PiCard(modifier = Modifier.fillMaxWidth()) {
             val cpuColor = thresholdColor(
@@ -156,15 +202,15 @@ fun OverviewScreen(
                 )
             }
 
-            GradientAreaSparkline(
-                values = history.map { it.cpuTotalPercent },
+            HistoryAreaChart(
+                samples = history.map { ChartSample(it.timestampUnixMs, it.cpuTotalPercent) },
+                range = historyRange,
                 min = 0f,
                 max = 100f,
                 lineColor = cpuColor,
-                height = 76.dp,
-                timestampsMs = history.map { it.timestampUnixMs },
                 minLabel = "0%",
-                maxLabel = "100%"
+                maxLabel = "100%",
+                height = 88.dp
             )
 
             FlowRow(
@@ -225,16 +271,18 @@ fun OverviewScreen(
                 )
             }
 
-            val tempSamples = history.mapNotNull { m -> m.socTempCelsius?.let { m.timestampUnixMs to it } }
-            GradientAreaSparkline(
-                values = tempSamples.map { it.second },
+            val tempSamples = history.mapNotNull { m ->
+                m.socTempCelsius?.let { ChartSample(m.timestampUnixMs, it) }
+            }
+            HistoryAreaChart(
+                samples = tempSamples,
+                range = historyRange,
                 min = 30f,
                 max = 85f,
                 lineColor = tempColor,
-                height = 76.dp,
-                timestampsMs = tempSamples.map { it.first },
                 minLabel = "30°C",
-                maxLabel = "85°C"
+                maxLabel = "85°C",
+                height = 88.dp
             )
         }
 
@@ -334,18 +382,22 @@ fun OverviewScreen(
                     PillBadge(text = net.iface, color = MaterialTheme.colorScheme.secondary)
                 }
                 val netSamples = history.mapNotNull { m ->
-                    m.network.firstOrNull()?.rxBytesPerSec?.toFloat()?.div(1024f)?.let { m.timestampUnixMs to it }
+                    m.network.firstOrNull()?.rxBytesPerSec?.toFloat()?.div(1024f)?.let {
+                        ChartSample(m.timestampUnixMs, it)
+                    }
                 }
-                val peakKb = (netSamples.maxOfOrNull { it.second } ?: 64f).coerceAtLeast(64f)
-                GradientAreaSparkline(
-                    values = netSamples.map { it.second },
+                val latestNetTs = netSamples.maxOfOrNull { it.timestampMs } ?: System.currentTimeMillis()
+                val windowStartTs = latestNetTs - historyRange.durationMs
+                val peakKb = (netSamples.filter { it.timestampMs >= windowStartTs }.maxOfOrNull { it.value } ?: 64f).coerceAtLeast(64f)
+                HistoryAreaChart(
+                    samples = netSamples,
+                    range = historyRange,
                     min = 0f,
                     max = peakKb,
                     lineColor = MaterialTheme.colorScheme.secondary,
-                    height = 68.dp,
-                    timestampsMs = netSamples.map { it.first },
                     minLabel = "0",
-                    maxLabel = formatRateAuto(peakKb * 1024.0)
+                    maxLabel = formatRateAuto(peakKb * 1024.0),
+                    height = 80.dp
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(

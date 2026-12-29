@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Enable Material You dynamic colors by default on Android 12+ with a toggle in the new Appearance sheet alongside System/Light/Dark mode, full Material 3 tonal surfaces, and dynamic edge-to-edge system bars
 - Replace the full-width Android bottom bar with a floating pill navigation dock (`FloatingNavDock`) featuring an animated active label, icon badges, and auto-hide in detail views and when the keyboard is open
 - Streamline the Android TopAppBar with a direct clickable host switcher, Appearance sheet button, and dedicated Material Symbols vector icons across all screens
-- Polish all Android screens with Material 3 Expressive styling (tonal cards, animated ring gauges, smoothed sparklines with time-range & Y-scale labels, expressive loading indicator, pill search bars, and segmented controls)
+- Polish all Android screens with Material 3 Expressive styling (tonal cards, animated ring gauges, smoothed 15m/1h/6h/24h history charts with automatic Pi-Agent & local history, expressive loading indicator, pill search bars, and segmented controls)
 
 ## [0.1.0-beta.5] - 2026-12-29
 

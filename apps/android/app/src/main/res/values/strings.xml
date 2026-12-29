@@ -127,4 +127,5 @@
     <string name="action_switch_host">Switch host</string>
     <string name="chart_now">Now</string>
     <string name="chart_collecting">Collecting…</string>
+    <string name="history_live_hint">Live session · Install Pi-Agent for 24h/7d history</string>
 </resources>
