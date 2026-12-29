@@ -1,8 +1,10 @@
 package dev.pidesk.app.ui
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,9 +62,14 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pidesk.app.R
 import dev.pidesk.app.model.AuthKind
@@ -87,6 +94,24 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     var prefillName by remember { mutableStateOf("") }
     var prefillPort by remember { mutableStateOf("22") }
     var prefillHostKey by remember { mutableStateOf<String?>(null) }
+    var requestedLocalNetOnce by remember { mutableStateOf(false) }
+
+    val localNetPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        vm.onLocalNetworkPermissionResult(granted)
+    }
+
+    LaunchedEffect(state.needsLocalNetworkPermission) {
+        if (state.needsLocalNetworkPermission && !requestedLocalNetOnce && Build.VERSION.SDK_INT >= 37) {
+            requestedLocalNetOnce = true
+            localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.refreshLocalNetworkPermission()
+    }
 
     val unsavedDiscovered = remember(state.discoveredHosts, state.hosts) {
         state.discoveredHosts.filter { found ->
@@ -205,6 +230,30 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (state.needsLocalNetworkPermission) {
+                Surface(
+                    color = PiBlue.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.local_network_permission_banner),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+                        }) {
+                            Text(stringResource(R.string.local_network_permission_allow))
+                        }
+                    }
+                }
+            }
 
             state.availableUpdate?.let { update ->
                 val uriHandler = LocalUriHandler.current
@@ -438,6 +487,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
 
     state.pendingSudoAction?.let {
         var sudoPassword by remember(it) { mutableStateOf("") }
+        var showSudo by remember(it) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = vm::dismissPendingSudoPrompt,
             title = { Text(stringResource(R.string.sudo_title)) },
@@ -448,7 +498,17 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         value = sudoPassword,
                         onValueChange = { sudoPassword = it },
                         label = { Text(stringResource(R.string.sudo_password_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showSudo) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password
+                        ),
+                        trailingIcon = {
+                            TextButton(onClick = { showSudo = !showSudo }) {
+                                Text(stringResource(if (showSudo) R.string.action_hide else R.string.action_show))
+                            }
+                        },
                         singleLine = true
                     )
                 }
@@ -598,7 +658,16 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     }
                 }
 
-                if (unsavedDiscovered.isEmpty() && !state.isScanningLan) {
+                if (state.needsLocalNetworkPermission) {
+                    OutlinedButton(
+                        onClick = {
+                            localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.local_network_permission_allow))
+                    }
+                } else if (unsavedDiscovered.isEmpty() && !state.isScanningLan) {
                     Text(
                         stringResource(R.string.discovery_empty),
                         style = MaterialTheme.typography.bodySmall,
@@ -664,6 +733,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         var username by remember { mutableStateOf("pi") }
         var usePassword by remember { mutableStateOf(true) }
         var secret by remember { mutableStateOf("") }
+        var showSecret by remember { mutableStateOf(false) }
         var privateKeyPem by remember { mutableStateOf("") }
         var keyFileName by remember { mutableStateOf<String?>(null) }
         var keyFileTooLarge by remember { mutableStateOf(false) }
@@ -730,6 +800,11 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             hostnameEdited = true
                         },
                         label = { Text("Hostname / IP") },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Uri
+                        ),
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -737,6 +812,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             value = portText,
                             onValueChange = { portText = it },
                             label = { Text("Port") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(0.35f)
                         )
@@ -744,6 +820,11 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             value = username,
                             onValueChange = { username = it },
                             label = { Text("Username") },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Ascii
+                            ),
                             singleLine = true,
                             modifier = Modifier.weight(0.65f)
                         )
@@ -802,7 +883,17 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         value = secret,
                         onValueChange = { secret = it },
                         label = { Text(if (usePassword) "Password" else "Passphrase (optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password
+                        ),
+                        trailingIcon = {
+                            TextButton(onClick = { showSecret = !showSecret }) {
+                                Text(stringResource(if (showSecret) R.string.action_hide else R.string.action_show))
+                            }
+                        },
                         singleLine = true
                     )
                 }

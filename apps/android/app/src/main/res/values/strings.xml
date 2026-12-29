@@ -108,4 +108,8 @@
     <string name="agent_avg_cpu">Avg CPU</string>
     <string name="agent_max_cpu">Max CPU</string>
     <string name="agent_max_temp">Max Temp</string>
+    <string name="local_network_permission_banner">Local network access is required to discover and connect to Raspberry Pis on your Wi-Fi.</string>
+    <string name="local_network_permission_allow">Allow</string>
+    <string name="action_show">Show</string>
+    <string name="action_hide">Hide</string>
 </resources>

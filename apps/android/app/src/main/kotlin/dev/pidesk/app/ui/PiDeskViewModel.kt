@@ -2,6 +2,9 @@ package dev.pidesk.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pidesk.app.BuildConfig
@@ -98,6 +101,7 @@ data class PiDeskUiState(
     val pendingHostKeyPrompt: HostKeyPrompt? = null,
     val pendingSudoAction: PendingSudoAction? = null,
     val isConnecting: Boolean = false,
+    val needsLocalNetworkPermission: Boolean = false,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
@@ -132,7 +136,21 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private var agentStatusJob: Job? = null
     private var agentActionJob: Job? = null
     private var agentDataJob: Job? = null
+    private var discoveryStarted = false
     private val prevContainerCounters = mutableMapOf<String, CounterSnap>()
+
+    companion object {
+        private const val API_ANDROID_17 = 37
+        private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    }
+
+    private fun hasLocalNetworkPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < API_ANDROID_17) return true
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            PERMISSION_ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun disconnectAsync(old: HostSession?) {
         if (old == null) return
@@ -142,16 +160,46 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        mdns.start()
         viewModelScope.launch {
             mdns.discovered.collect { list ->
                 _uiState.update { it.copy(discoveredHosts = list) }
             }
         }
-        scanLan()
-        connectSelectedHost()
+        val localNetGranted = hasLocalNetworkPermission()
+        _uiState.update { it.copy(needsLocalNetworkPermission = !localNetGranted) }
+        if (localNetGranted) {
+            discoveryStarted = true
+            mdns.start()
+            scanLan()
+            connectSelectedHost()
+        } else if (_uiState.value.selectedHost?.mode == ConnectionMode.DEMO) {
+            connectSelectedHost()
+        }
         if (BuildConfig.ENABLE_UPDATE_CHECK && _uiState.value.updateCheckEnabled) {
             checkForUpdates()
+        }
+    }
+
+    fun onLocalNetworkPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(needsLocalNetworkPermission = !granted) }
+        if (granted) {
+            if (!discoveryStarted) {
+                discoveryStarted = true
+                mdns.start()
+            }
+            scanLan()
+            if (session == null && _uiState.value.selectedHost != null) {
+                connectSelectedHost()
+            }
+        }
+    }
+
+    fun refreshLocalNetworkPermission() {
+        val granted = hasLocalNetworkPermission()
+        if (granted && _uiState.value.needsLocalNetworkPermission) {
+            onLocalNetworkPermissionResult(true)
+        } else if (!granted && !_uiState.value.needsLocalNetworkPermission) {
+            _uiState.update { it.copy(needsLocalNetworkPermission = true) }
         }
     }
 
@@ -179,6 +227,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun scanLan() {
+        if (_uiState.value.needsLocalNetworkPermission) return
         mdns.retryUnresolved()
         if (_uiState.value.isScanningLan) return
         viewModelScope.launch {
@@ -189,6 +238,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resolveDiscoveredHost(hostname: String) {
+        if (_uiState.value.needsLocalNetworkPermission) return
         if (!hostname.endsWith(".local", ignoreCase = true)) return
         viewModelScope.launch {
             mdns.resolveLocalIpv4(hostname)

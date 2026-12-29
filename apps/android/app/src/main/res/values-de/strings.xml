@@ -108,4 +108,8 @@
     <string name="agent_avg_cpu">Ø CPU</string>
     <string name="agent_max_cpu">Max. CPU</string>
     <string name="agent_max_temp">Max. Temp</string>
+    <string name="local_network_permission_banner">Zugriff auf das lokale Netzwerk ist erforderlich, um Raspberry Pis im WLAN zu finden und zu verbinden.</string>
+    <string name="local_network_permission_allow">Erlauben</string>
+    <string name="action_show">Anzeigen</string>
+    <string name="action_hide">Verbergen</string>
 </resources>
