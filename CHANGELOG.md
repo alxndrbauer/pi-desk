@@ -4,6 +4,13 @@ All notable changes to Pi-Desk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-beta.5] - 2026-12-29
+
+### Fixed
+- Declare and request `ACCESS_LOCAL_NETWORK` at runtime on Android 17 (API 37) before starting mDNS discovery and LAN scanning so Android no longer opens the system device picker or blocks local sockets
+- Set `KeyboardType.Password`, disable auto-correct and auto-capitalization, and add a Show/Hide toggle on Android password, sudo, and transfer passphrase fields (and disable auto-correct on username and hostname fields)
+- Add SSH `keyboard-interactive` authentication fallback alongside password auth and include the attempted username in rejected credential errors
+
 ## [0.1.0-beta.4] - 2026-12-29
 
 ### Added

@@ -1,0 +1,4 @@
+Beta 5 (v0.1.0-beta.5):
+- ACCESS_LOCAL_NETWORK unter Android 17 anfragen, damit LAN-Suche und SSH ohne System-Auswahl-Popup laufen
+- Tastatur-Optionen für Passwort, Sudo und Benutzername korrigiert (keine Vorschläge oder Auto-Großschreibung) plus Anzeigen-Button
+- SSH-Fallback auf keyboard-interactive und klarere Fehlermeldungen bei abgelehnten Zugangsdaten

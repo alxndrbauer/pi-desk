@@ -930,6 +930,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
 
     if (showTransferDialog) {
         var passphrase by remember { mutableStateOf("") }
+        var showPassphrase by remember { mutableStateOf(false) }
         var uriInput by remember { mutableStateOf("") }
         var feedback by remember { mutableStateOf<String?>(null) }
 
@@ -942,13 +943,28 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         value = passphrase,
                         onValueChange = { passphrase = it },
                         label = { Text("Passphrase (min. 8 chars)") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password
+                        ),
+                        trailingIcon = {
+                            TextButton(onClick = { showPassphrase = !showPassphrase }) {
+                                Text(stringResource(if (showPassphrase) R.string.action_hide else R.string.action_show))
+                            }
+                        },
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = uriInput,
                         onValueChange = { uriInput = it },
                         label = { Text("pidesk://import?...") },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Uri
+                        ),
                         maxLines = 3
                     )
                     feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
