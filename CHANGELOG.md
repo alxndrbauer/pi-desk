@@ -4,6 +4,22 @@ All notable changes to Pi-Desk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-beta.4] - 2026-12-29
+
+### Added
+- One-click Pi-Agent installation, reconfiguration, and removal from the macOS and Android apps
+- Encrypted SSH tunnel (`direct-tcpip` to `127.0.0.1:9443`) to fetch 7-day metric history and threshold alerts without opening a LAN port
+- `--enable-docker`, `--disable-docker`, and `--grant-user` flags plus post-restart health check in `deploy/install-pidesk-agent.sh`
+- `--version` flag and `"version"` field on `/api/v1/health` in `pidesk-agent`
+
+### Fixed
+- Resolve `.local` hosts on Android via direct RFC 6762 mDNS A-record UDP queries bound to the active non-VPN Wi-Fi or Ethernet network so IPv4 fills in reliably even with VPN DNS or IPv6-first Avahi replies
+- Auto-update the open Android Add Host dialog as soon as the discovered host resolves to an IPv4 address
+- Preserve custom SSH ports across multiple mDNS service types and handle partial service loss without dropping the host
+- Move macOS Pi-Agent sudo prompts and errors inline inside `AgentSheet` so they are never hidden behind the modal sheet
+- Guard macOS and Android async Pi-Agent tasks and sudo prompts against host switches, surface status check errors, and show Android agent stats in a 2x2 grid
+- Bind `pidesk-agent` TCP listener before initial metric collection, add monotonic sequence suffixes to alert IDs, and harden installer checksum, version, and sudo detection checks
+
 ## [0.1.0-beta.3] - 2026-12-29
 
 ### Security

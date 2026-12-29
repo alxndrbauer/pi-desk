@@ -1,0 +1,4 @@
+Beta 4 (v0.1.0-beta.4):
+- Pi-Agent per Klick installieren, aktualisieren, entfernen und 7-Tage-Historie sowie Alerts über SSH-Tunnel abrufen
+- Direkte mDNS-IPv4-Abfrage über WLAN/Ethernet auf Android umgeht VPN-DNS und IPv6-Antworten von Avahi
+- Aufgelöste IPv4 automatisch im Add-Host-Popup übernehmen und Agent-Aufgaben sauber bei Host-Wechsel absichern

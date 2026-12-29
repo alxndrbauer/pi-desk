@@ -489,7 +489,7 @@ class DemoHostSession(private val hostname: String) : HostSession {
     override suspend fun getAgentStatus(): AgentStatus = AgentStatus(
         installed = demoAgentInstalled,
         running = demoAgentInstalled,
-        version = if (demoAgentInstalled) "0.1.0-beta.3" else null,
+        version = if (demoAgentInstalled) "0.1.0-beta.4" else null,
         bindAddr = if (demoAgentInstalled) "127.0.0.1:9443" else null,
         dockerAccess = demoAgentDocker,
         architecture = "aarch64",

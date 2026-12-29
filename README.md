@@ -6,7 +6,7 @@
 
 Pi-Desk is an open-source, local-first management suite for Raspberry Pi and Linux servers. It combines a shared Rust core (`pidesk-core`) and UniFFI bindings with native apps for macOS (SwiftUI and `MenuBarExtra`) and Android (Jetpack Compose Material 3).
 
-> **Public Beta (`v0.1.0-beta.3`)**: Pi-Desk is in active beta. Pre-built macOS, Android, and Pi-Agent artifacts are available under [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases) and via Homebrew. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+> **Public Beta (`v0.1.0-beta.4`)**: Pi-Desk is in active beta. Pre-built macOS, Android, and Pi-Agent artifacts are available under [GitHub Releases](https://github.com/alxndrbauer/pi-desk/releases) and via Homebrew. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Features
 
