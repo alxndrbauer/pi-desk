@@ -6,6 +6,8 @@ struct AgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var enableDockerGroup = false
     @ViewState private var confirmUninstall = false
+    @ViewState private var sudoPassword = ""
+    @ViewState private var saveSudoInKeychain = false
 
     private var status: FfiAgentStatus? { appState.agentStatus }
 
@@ -34,6 +36,52 @@ struct AgentSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            if let err = appState.lastError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .lineLimit(3)
+                    Spacer()
+                    Button("OK") { appState.lastError = nil }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if appState.pendingSudoRequest?.isAgentRequest == true {
+                PiCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("sudo.title"))
+                            .font(.headline)
+                        SecureField("Sudo Password", text: $sudoPassword)
+                            .textFieldStyle(.roundedBorder)
+                        Toggle(L("sudo.save"), isOn: $saveSudoInKeychain)
+                            .font(.caption)
+                        HStack {
+                            Spacer()
+                            Button("Cancel") {
+                                sudoPassword = ""
+                                appState.pendingSudoRequest = nil
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Button(L("sudo.run")) {
+                                let pw = sudoPassword
+                                sudoPassword = ""
+                                appState.submitSudoPassword(pw, saveInKeychain: saveSudoInKeychain)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(sudoPassword.isEmpty)
+                        }
+                    }
+                }
             }
 
             // Status Card
@@ -89,7 +137,7 @@ struct AgentSheet: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(appState.isInstallingAgent || (status?.supported == false))
+                        .disabled(appState.isInstallingAgent || status == nil || (status?.supported == false))
 
                         if status?.installed == true {
                             Button(L("agent.uninstall"), role: .destructive) {
@@ -182,6 +230,11 @@ struct AgentSheet: View {
             enableDockerGroup = appState.agentStatus?.dockerAccess ?? false
             appState.refreshAgentStatus()
         }
+        .onChange(of: appState.agentStatus?.dockerAccess) { _, newValue in
+            if let newValue {
+                enableDockerGroup = newValue
+            }
+        }
         .alert(L("agent.uninstall_confirm_title"), isPresented: $confirmUninstall) {
             Button(L("agent.uninstall"), role: .destructive) {
                 appState.uninstallAgent()
@@ -195,6 +248,9 @@ struct AgentSheet: View {
     private var statusText: String {
         if appState.isLoadingAgentStatus && status == nil {
             return L("agent.checking")
+        }
+        if status == nil && appState.agentStatusError != nil {
+            return L("agent.status_error")
         }
         guard let status else { return L("agent.not_installed") }
         if status.running { return L("agent.running") }

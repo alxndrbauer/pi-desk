@@ -68,22 +68,36 @@ enum DashboardSection: String, CaseIterable, Identifiable {
     }
 }
 
-enum PendingSudoRequest: Identifiable {
-    case system(FfiSystemAction)
-    case service(unit: String, action: FfiServiceAction)
-    case gpio(bcmGpio: UInt8, action: FfiGpioPinAction)
-    case installAgent(enableDockerGroup: Bool)
-    case uninstallAgent
-    case fetchAgentData
+struct PendingSudoRequest: Identifiable {
+    enum Kind {
+        case system(FfiSystemAction)
+        case service(unit: String, action: FfiServiceAction)
+        case gpio(bcmGpio: UInt8, action: FfiGpioPinAction)
+        case installAgent(enableDockerGroup: Bool)
+        case uninstallAgent
+        case fetchAgentData
+    }
+
+    let hostId: String
+    let kind: Kind
+
+    var isAgentRequest: Bool {
+        switch kind {
+        case .installAgent, .uninstallAgent, .fetchAgentData:
+            return true
+        case .system, .service, .gpio:
+            return false
+        }
+    }
 
     var id: String {
-        switch self {
-        case let .system(act): return "sys-\(act)"
-        case let .service(unit, act): return "svc-\(unit)-\(act)"
-        case let .gpio(bcm, act): return "gpio-\(bcm)-\(act)"
-        case let .installAgent(docker): return "agent-install-\(docker)"
-        case .uninstallAgent: return "agent-uninstall"
-        case .fetchAgentData: return "agent-fetch"
+        switch kind {
+        case let .system(act): return "\(hostId)-sys-\(act)"
+        case let .service(unit, act): return "\(hostId)-svc-\(unit)-\(act)"
+        case let .gpio(bcm, act): return "\(hostId)-gpio-\(bcm)-\(act)"
+        case let .installAgent(docker): return "\(hostId)-agent-install-\(docker)"
+        case .uninstallAgent: return "\(hostId)-agent-uninstall"
+        case .fetchAgentData: return "\(hostId)-agent-fetch"
         }
     }
 }
@@ -159,6 +173,7 @@ final class AppState {
 
     var showAgentSheet: Bool = false
     var agentStatus: FfiAgentStatus?
+    var agentStatusError: String?
     var isLoadingAgentStatus: Bool = false
     var isInstallingAgent: Bool = false
     var agentHistory: [FfiSystemMetrics] = []
@@ -278,6 +293,8 @@ final class AppState {
         }
         isConnecting = false
         lastError = nil
+        pendingHostKeyPrompt = nil
+        pendingSudoRequest = nil
         currentMetrics = nil
         history = []
         processes = []
@@ -298,6 +315,7 @@ final class AppState {
         isBinaryPreview = false
         gpioPins = []
         agentStatus = nil
+        agentStatusError = nil
         isLoadingAgentStatus = false
         isInstallingAgent = false
         agentHistory = []
@@ -654,6 +672,7 @@ final class AppState {
 
     func triggerSystemAction(_ action: FfiSystemAction, sudoPassword: String? = nil) {
         guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
 
@@ -663,12 +682,16 @@ final class AppState {
                     try session.systemAction(action: action, sudoPassword: effectiveSudo)
                 }.value
             } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .system(action)
+                    self.pendingSudoRequest = PendingSudoRequest(hostId: activeHostId, kind: .system(action))
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.lastError = error.localizedDescription
             }
         }
@@ -690,6 +713,7 @@ final class AppState {
 
     func performServiceAction(unit: String, action: FfiServiceAction, sudoPassword: String? = nil) {
         guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
 
@@ -698,17 +722,23 @@ final class AppState {
                 try await Task.detached(priority: .userInitiated) {
                     try session.serviceAction(unit: unit, action: action, sudoPassword: effectiveSudo)
                 }.value
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 refreshServices()
                 if selectedServiceUnit == unit {
                     loadServiceLogs(unit: unit)
                 }
             } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .service(unit: unit, action: action)
+                    self.pendingSudoRequest = PendingSudoRequest(hostId: activeHostId, kind: .service(unit: unit, action: action))
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.lastError = error.localizedDescription
             }
         }
@@ -826,7 +856,10 @@ final class AppState {
     }
 
     func submitSudoPassword(_ password: String, saveInKeychain: Bool) {
-        guard let request = pendingSudoRequest, let host = selectedHost else { return }
+        guard let request = pendingSudoRequest, let host = selectedHost, request.hostId == host.id else {
+            pendingSudoRequest = nil
+            return
+        }
         pendingSudoRequest = nil
         if saveInKeychain && !password.isEmpty {
             KeychainStore.saveSecret(password, for: "sudo:\(host.id)")
@@ -835,7 +868,7 @@ final class AppState {
                 HostStore.save(hosts)
             }
         }
-        switch request {
+        switch request.kind {
         case let .system(action):
             triggerSystemAction(action, sudoPassword: password)
         case let .service(unit, action):
@@ -854,18 +887,24 @@ final class AppState {
     func refreshAgentStatus() {
         guard let session else { return }
         let activeHostId = selectedHostId
+        agentStatusError = nil
         isLoadingAgentStatus = true
         Task {
             do {
                 let status = try await Task.detached(priority: .utility) {
                     try session.getAgentStatus()
                 }.value
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.agentStatus = status
+                self.agentStatusError = nil
                 self.isLoadingAgentStatus = false
             } catch {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isLoadingAgentStatus = false
+                self.agentStatusError = error.localizedDescription
+                self.lastError = error.localizedDescription
             }
         }
     }
@@ -875,6 +914,7 @@ final class AppState {
         let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
+        lastError = nil
         isInstallingAgent = true
         Task {
             do {
@@ -882,20 +922,27 @@ final class AppState {
                 let status = try await Task.detached(priority: .userInitiated) {
                     try session.installAgent(options: opts, sudoPassword: effectiveSudo)
                 }.value
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.agentStatus = status
+                self.agentStatusError = nil
                 self.isInstallingAgent = false
                 self.fetchAgentData(sudoPassword: effectiveSudo)
             } catch let ffiErr as FfiError {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isInstallingAgent = false
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .installAgent(enableDockerGroup: enableDockerGroup)
+                    self.pendingSudoRequest = PendingSudoRequest(
+                        hostId: activeHostId,
+                        kind: .installAgent(enableDockerGroup: enableDockerGroup)
+                    )
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isInstallingAgent = false
                 self.lastError = error.localizedDescription
             }
@@ -907,27 +954,31 @@ final class AppState {
         let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
+        lastError = nil
         isInstallingAgent = true
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try session.uninstallAgent(sudoPassword: effectiveSudo)
                 }.value
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isInstallingAgent = false
                 self.agentHistory = []
                 self.agentAlerts = []
                 self.refreshAgentStatus()
             } catch let ffiErr as FfiError {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isInstallingAgent = false
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .uninstallAgent
+                    self.pendingSudoRequest = PendingSudoRequest(hostId: activeHostId, kind: .uninstallAgent)
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isInstallingAgent = false
                 self.lastError = error.localizedDescription
             }
@@ -939,6 +990,7 @@ final class AppState {
         let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
+        lastError = nil
         isLoadingAgentData = true
         Task {
             do {
@@ -947,20 +999,23 @@ final class AppState {
                     let a = try session.fetchAgentAlerts(sudoPassword: effectiveSudo)
                     return (h, a)
                 }.value
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.agentHistory = hist
                 self.agentAlerts = alerts
                 self.isLoadingAgentData = false
             } catch let ffiErr as FfiError {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isLoadingAgentData = false
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .fetchAgentData
+                    self.pendingSudoRequest = PendingSudoRequest(hostId: activeHostId, kind: .fetchAgentData)
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
-                guard self.selectedHostId == activeHostId else { return }
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.isLoadingAgentData = false
                 self.lastError = error.localizedDescription
             }
@@ -1122,6 +1177,7 @@ final class AppState {
 
     func performGpioAction(bcmGpio: UInt8, action: FfiGpioPinAction, sudoPassword: String? = nil) {
         guard let session, let host = selectedHost else { return }
+        let activeHostId = host.id
         let storedSudo = host.saveSudoPassword ? KeychainStore.loadSecret(for: "sudo:\(host.id)") : nil
         let effectiveSudo = sudoPassword ?? storedSudo
 
@@ -1130,14 +1186,23 @@ final class AppState {
                 try await Task.detached(priority: .userInitiated) {
                     try session.setGpioPin(bcmGpio: bcmGpio, action: action, sudoPassword: effectiveSudo)
                 }.value
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.refreshGpio()
             } catch let ffiErr as FfiError {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 if case .SudoRequired = ffiErr {
-                    self.pendingSudoRequest = .gpio(bcmGpio: bcmGpio, action: action)
+                    self.pendingSudoRequest = PendingSudoRequest(
+                        hostId: activeHostId,
+                        kind: .gpio(bcmGpio: bcmGpio, action: action)
+                    )
                 } else {
                     self.lastError = ffiErr.localizedDescription
                 }
             } catch {
+                guard self.selectedHostId == activeHostId,
+                      (self.session as AnyObject?) === (session as AnyObject) else { return }
                 self.lastError = error.localizedDescription
             }
         }

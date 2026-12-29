@@ -88,6 +88,7 @@
     <string name="sudo_password_label">Sudo Password</string>
     <string name="sudo_submit">Run</string>
     <string name="agent_checking">Checking status…</string>
+    <string name="agent_status_error">Status check failed</string>
     <string name="agent_running">Running</string>
     <string name="agent_stopped">Installed (stopped)</string>
     <string name="agent_not_installed">Not installed</string>

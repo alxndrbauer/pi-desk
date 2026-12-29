@@ -57,6 +57,7 @@ struct AgentState {
     prev_sample_ts: Option<u64>,
     demo_backend: Option<DemoPiBackend>,
     appends_since_compact: usize,
+    alert_seq: u64,
 }
 
 const MAX_HISTORY_SAMPLES: usize = 2016; // 7 days @ 5-minute buckets or 5s ring window
@@ -262,10 +263,12 @@ async fn collect_local_metrics(state: &RwLock<AgentState>) -> Option<SystemMetri
 fn evaluate_alerts(state: &mut AgentState, m: &SystemMetrics) {
     let ts = m.timestamp_unix_ms;
     if m.cpu_total_percent >= state.config.cpu_alert_threshold {
+        state.alert_seq = state.alert_seq.wrapping_add(1);
+        let seq = state.alert_seq;
         push_alert(
             &mut state.alerts,
             AlertEvent {
-                id: format!("cpu-{ts}"),
+                id: format!("cpu-{ts}-{seq}"),
                 severity: "warning".into(),
                 metric: "cpu".into(),
                 message: format!("High CPU usage: {:.1}%", m.cpu_total_percent),
@@ -277,10 +280,12 @@ fn evaluate_alerts(state: &mut AgentState, m: &SystemMetrics) {
     }
     if let Some(temp) = m.soc_temp_celsius {
         if temp >= state.config.temp_alert_threshold {
+            state.alert_seq = state.alert_seq.wrapping_add(1);
+            let seq = state.alert_seq;
             push_alert(
                 &mut state.alerts,
                 AlertEvent {
-                    id: format!("temp-{ts}"),
+                    id: format!("temp-{ts}-{seq}"),
                     severity: "critical".into(),
                     metric: "temperature".into(),
                     message: format!("High SoC temperature: {temp:.1} °C"),
@@ -294,10 +299,12 @@ fn evaluate_alerts(state: &mut AgentState, m: &SystemMetrics) {
     if m.ram_total_bytes > 0 {
         let ram_pct = (m.ram_used_bytes as f32 / m.ram_total_bytes as f32) * 100.0;
         if ram_pct >= state.config.ram_alert_threshold {
+            state.alert_seq = state.alert_seq.wrapping_add(1);
+            let seq = state.alert_seq;
             push_alert(
                 &mut state.alerts,
                 AlertEvent {
-                    id: format!("ram-{ts}"),
+                    id: format!("ram-{ts}-{seq}"),
                     severity: "warning".into(),
                     metric: "ram".into(),
                     message: format!("High RAM usage: {ram_pct:.1}%"),
@@ -340,7 +347,16 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
         prev_sample_ts: None,
         demo_backend,
         appends_since_compact: 0,
+        alert_seq: 0,
     }));
+
+    let listener = TcpListener::bind(&config.bind_addr).await?;
+    let local_addr = listener.local_addr()?;
+    if !local_addr.ip().is_loopback() {
+        eprintln!(
+            "WARNING: pidesk-agent is listening on non-loopback address {local_addr} over plaintext HTTP. Use a TLS reverse proxy or WireGuard/Tailscale to protect Bearer tokens and telemetry."
+        );
+    }
 
     // Initial synchronous sample so first request immediately has metrics
     if let Some(sample) = collect_local_metrics(&state).await {
@@ -351,14 +367,6 @@ pub async fn start_agent(config: AgentConfig) -> Result<SocketAddr, std::io::Err
             guard.history.pop_front();
         }
         guard.history.push_back(sample);
-    }
-
-    let listener = TcpListener::bind(&config.bind_addr).await?;
-    let local_addr = listener.local_addr()?;
-    if !local_addr.ip().is_loopback() {
-        eprintln!(
-            "WARNING: pidesk-agent is listening on non-loopback address {local_addr} over plaintext HTTP. Use a TLS reverse proxy or WireGuard/Tailscale to protect Bearer tokens and telemetry."
-        );
     }
 
     let collector_state = state.clone();

@@ -84,6 +84,8 @@ data class PiDeskUiState(
     val selectedFileText: String? = null,
     val gpioPins: List<GpioPin> = emptyList(),
     val agentStatus: AgentStatus? = null,
+    val isLoadingAgentStatus: Boolean = false,
+    val agentStatusError: String? = null,
     val isInstallingAgent: Boolean = false,
     val isLoadingAgentData: Boolean = false,
     val agentHistory: List<SystemMetrics> = emptyList(),
@@ -127,6 +129,9 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private var connectJob: Job? = null
     private var pollJob: Job? = null
     private var logStreamJob: Job? = null
+    private var agentStatusJob: Job? = null
+    private var agentActionJob: Job? = null
+    private var agentDataJob: Job? = null
     private val prevContainerCounters = mutableMapOf<String, CounterSnap>()
 
     private fun disconnectAsync(old: HostSession?) {
@@ -174,11 +179,19 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun scanLan() {
+        mdns.retryUnresolved()
         if (_uiState.value.isScanningLan) return
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningLan = true) }
             runCatching { mdns.scanLanSsh() }
             _uiState.update { it.copy(isScanningLan = false) }
+        }
+    }
+
+    fun resolveDiscoveredHost(hostname: String) {
+        if (!hostname.endsWith(".local", ignoreCase = true)) return
+        viewModelScope.launch {
+            mdns.resolveLocalIpv4(hostname)
         }
     }
 
@@ -526,22 +539,42 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshAgentStatus() {
         val current = session ?: return
-        viewModelScope.launch {
+        agentStatusJob?.cancel()
+        _uiState.update { it.copy(isLoadingAgentStatus = true, agentStatusError = null) }
+        agentStatusJob = viewModelScope.launch {
             runCatching { current.getAgentStatus() }
-                .onSuccess { st -> _uiState.update { it.copy(agentStatus = st) } }
+                .onSuccess { st ->
+                    if (session !== current) return@launch
+                    _uiState.update {
+                        it.copy(agentStatus = st, isLoadingAgentStatus = false, agentStatusError = null)
+                    }
+                }
+                .onFailure { e ->
+                    if (session !== current) return@launch
+                    _uiState.update {
+                        it.copy(
+                            isLoadingAgentStatus = false,
+                            agentStatusError = e.message ?: "Status check failed",
+                            errorMessage = e.message
+                        )
+                    }
+                }
         }
     }
 
     fun installAgent(enableDockerGroup: Boolean, sudoPassword: String? = null) {
         val current = session ?: return
-        _uiState.update { it.copy(isInstallingAgent = true) }
-        viewModelScope.launch {
+        agentActionJob?.cancel()
+        _uiState.update { it.copy(isInstallingAgent = true, errorMessage = null) }
+        agentActionJob = viewModelScope.launch {
             runCatching { current.installAgent(enableDockerGroup, sudoPassword) }
                 .onSuccess { st ->
-                    _uiState.update { it.copy(isInstallingAgent = false, agentStatus = st) }
+                    if (session !== current) return@launch
+                    _uiState.update { it.copy(isInstallingAgent = false, agentStatus = st, agentStatusError = null) }
                     fetchAgentData(sudoPassword)
                 }
                 .onFailure { e ->
+                    if (session !== current) return@launch
                     _uiState.update { it.copy(isInstallingAgent = false) }
                     if (e is SudoRequiredException) {
                         _uiState.update {
@@ -556,10 +589,12 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
     fun uninstallAgent(sudoPassword: String? = null) {
         val current = session ?: return
-        _uiState.update { it.copy(isInstallingAgent = true) }
-        viewModelScope.launch {
+        agentActionJob?.cancel()
+        _uiState.update { it.copy(isInstallingAgent = true, errorMessage = null) }
+        agentActionJob = viewModelScope.launch {
             runCatching { current.uninstallAgent(sudoPassword) }
                 .onSuccess {
+                    if (session !== current) return@launch
                     _uiState.update {
                         it.copy(
                             isInstallingAgent = false,
@@ -570,6 +605,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     refreshAgentStatus()
                 }
                 .onFailure { e ->
+                    if (session !== current) return@launch
                     _uiState.update { it.copy(isInstallingAgent = false) }
                     if (e is SudoRequiredException) {
                         _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.UninstallAgent) }
@@ -582,19 +618,22 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
 
     fun fetchAgentData(sudoPassword: String? = null) {
         val current = session ?: return
-        _uiState.update { it.copy(isLoadingAgentData = true) }
-        viewModelScope.launch {
+        agentDataJob?.cancel()
+        _uiState.update { it.copy(isLoadingAgentData = true, errorMessage = null) }
+        agentDataJob = viewModelScope.launch {
             runCatching {
                 val hist = current.fetchAgentHistory(sudoPassword)
                 val alerts = current.fetchAgentAlerts(sudoPassword)
                 hist to alerts
             }
                 .onSuccess { (hist, alerts) ->
+                    if (session !== current) return@launch
                     _uiState.update {
                         it.copy(isLoadingAgentData = false, agentHistory = hist, agentAlerts = alerts)
                     }
                 }
                 .onFailure { e ->
+                    if (session !== current) return@launch
                     _uiState.update { it.copy(isLoadingAgentData = false) }
                     if (e is SudoRequiredException) {
                         _uiState.update { it.copy(pendingSudoAction = PendingSudoAction.FetchAgentData) }
@@ -628,6 +667,9 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         connectJob?.cancel()
         pollJob?.cancel()
         logStreamJob?.cancel()
+        agentStatusJob?.cancel()
+        agentActionJob?.cancel()
+        agentDataJob?.cancel()
         val oldSession = session
         session = null
         disconnectAsync(oldSession)
@@ -652,6 +694,8 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     selectedFileText = null,
                     gpioPins = emptyList(),
                     agentStatus = null,
+                    isLoadingAgentStatus = false,
+                    agentStatusError = null,
                     isInstallingAgent = false,
                     isLoadingAgentData = false,
                     agentHistory = emptyList(),
@@ -685,6 +729,8 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 selectedFileText = null,
                 gpioPins = emptyList(),
                 agentStatus = null,
+                isLoadingAgentStatus = false,
+                agentStatusError = null,
                 isInstallingAgent = false,
                 isLoadingAgentData = false,
                 agentHistory = emptyList(),
@@ -714,7 +760,18 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             val secret = secretStore.loadSecret("ssh:${host.id}")
             val privateKeyPem = secretStore.loadSecret("sshkey:${host.id}")
             val expectedFp = overrideExpectedFingerprint ?: secretStore.loadSecret("hostkey:${host.id}")
-            val res = FfiSessionFactory.connectSsh(host, secret, privateKeyPem, expectedFp)
+            val resolvedIp = if (host.hostname.endsWith(".local", ignoreCase = true)) {
+                mdns.resolveLocalIpv4(host.hostname)
+            } else {
+                null
+            }
+            val res = FfiSessionFactory.connectSsh(
+                profile = host,
+                secret = secret,
+                privateKeyPem = privateKeyPem,
+                expectedFingerprint = expectedFp,
+                resolvedHostnameOverride = resolvedIp
+            )
             if (!isActive || _uiState.value.selectedHostId != host.id) {
                 if (res is SshConnectResult.Connected) {
                     disconnectAsync(res.session)
@@ -857,6 +914,9 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         connectJob?.cancel()
         pollJob?.cancel()
         logStreamJob?.cancel()
+        agentStatusJob?.cancel()
+        agentActionJob?.cancel()
+        agentDataJob?.cancel()
         disconnectAsync(session)
         session = null
         mdns.close()

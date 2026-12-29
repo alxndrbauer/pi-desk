@@ -57,18 +57,20 @@ object FfiSessionFactory {
         profile: HostProfile,
         secret: String?,
         privateKeyPem: String?,
-        expectedFingerprint: String?
+        expectedFingerprint: String?,
+        resolvedHostnameOverride: String? = null
     ): SshConnectResult = withContext(Dispatchers.IO) {
         try {
-            val resolvedHost = if (profile.hostname.endsWith(".local", ignoreCase = true)) {
-                runCatching {
-                    InetAddress.getAllByName(profile.hostname)
-                        .firstOrNull { it is Inet4Address }
-                        ?.hostAddress
-                }.getOrNull() ?: profile.hostname
-            } else {
-                profile.hostname
-            }
+            val resolvedHost = resolvedHostnameOverride?.takeIf { it.isNotBlank() }
+                ?: if (profile.hostname.endsWith(".local", ignoreCase = true)) {
+                    runCatching {
+                        InetAddress.getAllByName(profile.hostname)
+                            .firstOrNull { it is Inet4Address }
+                            ?.hostAddress
+                    }.getOrNull() ?: profile.hostname
+                } else {
+                    profile.hostname
+                }
 
             val ffiProfile = FfiHostProfile(
                 id = profile.id,

@@ -259,7 +259,17 @@ struct MainDashboardView: View {
         .sheet(isPresented: $appState.showAgentSheet) {
             AgentSheet(appState: appState)
         }
-        .sheet(item: $appState.pendingSudoRequest) { _ in
+        .sheet(
+            item: Binding(
+                get: {
+                    if appState.showAgentSheet && appState.pendingSudoRequest?.isAgentRequest == true {
+                        return nil
+                    }
+                    return appState.pendingSudoRequest
+                },
+                set: { appState.pendingSudoRequest = $0 }
+            )
+        ) { _ in
             SudoPromptSheet(appState: appState)
         }
         .alert(

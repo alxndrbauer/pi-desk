@@ -262,9 +262,10 @@ impl SshBackend {
         match wait_res {
             Err(_) => {
                 let _ = channel.close().await;
-                return Err(PiDeskError::ConnectionFailed(
-                    "SSH command timed out after 25s".into(),
-                ));
+                return Err(PiDeskError::ConnectionFailed(format!(
+                    "SSH command timed out after {}s",
+                    wait_timeout.as_secs()
+                )));
             }
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
@@ -1378,7 +1379,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             "printf 'ARCH=%s\\n' \"$(uname -m)\"\n",
             "if [ -x /usr/local/bin/pidesk-agent ]; then echo 'INSTALLED=1'; else echo 'INSTALLED=0'; fi\n",
             "if systemctl is-active --quiet pidesk-agent.service 2>/dev/null; then echo 'RUNNING=1'; else echo 'RUNNING=0'; fi\n",
-            "VER=$(/usr/local/bin/pidesk-agent --version 2>/dev/null | head -n1 || true)\n",
+            "VER=$(PIDESK_AGENT_TOKEN='' /usr/local/bin/pidesk-agent --version 2>/dev/null | head -n1 || true)\n",
             "printf 'VER=%s\\n' \"$VER\"\n",
             "if id -nG pidesk-agent 2>/dev/null | tr ' ' '\\n' | grep -qx docker; then echo 'DOCKER=1'; else echo 'DOCKER=0'; fi\n",
             "BIND=$(sed -n 's/^PIDESK_AGENT_BIND=//p' /etc/pidesk-agent.env 2>/dev/null | head -n1 || true)\n",
@@ -1420,11 +1421,14 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         };
 
         let tmp_path = self
-            .exec_checked("TMP=$(mktemp /tmp/pidesk-agent-install.XXXXXX) && chmod 700 \"$TMP\" && printf '%s' \"$TMP\"")
+            .exec_checked("TMP=$(mktemp /tmp/pidesk-agent-install.XXXXXX) && chmod 600 \"$TMP\" && printf '%s' \"$TMP\"")
             .await?
             .trim()
             .to_string();
-        if tmp_path.is_empty() || !tmp_path.starts_with("/tmp/pidesk-agent-install.") {
+        let valid_tmp = tmp_path
+            .strip_prefix("/tmp/pidesk-agent-install.")
+            .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+        if !valid_tmp {
             return Err(PiDeskError::InvalidInput(
                 "Unexpected temporary installer path".into(),
             ));
@@ -1438,11 +1442,23 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
                 Duration::from_secs(20),
             )
             .await;
-        if let Err(err) = write_res {
-            let _ = self
-                .exec_command(&format!("rm -f -- {}", shell_escape_single(&tmp_path)))
-                .await;
-            return Err(err);
+        match write_res {
+            Err(err) => {
+                let _ = self
+                    .exec_command(&format!("rm -f -- {}", shell_escape_single(&tmp_path)))
+                    .await;
+                return Err(err);
+            }
+            Ok((code, _, stderr)) if code != 0 => {
+                let _ = self
+                    .exec_command(&format!("rm -f -- {}", shell_escape_single(&tmp_path)))
+                    .await;
+                return Err(PiDeskError::CommandFailed {
+                    exit_code: code,
+                    stderr: stderr.trim().to_string(),
+                });
+            }
+            Ok(_) => {}
         }
 
         let mut script_args = Vec::new();
@@ -1452,11 +1468,11 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         }
         if options.enable_docker_group {
             script_args.push("--enable-docker".to_string());
+        } else {
+            script_args.push("--disable-docker".to_string());
         }
         let ssh_user = self.profile.username.trim();
-        if !ssh_user.is_empty()
-            && ssh_user.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-        {
+        if is_valid_unix_grant_user(ssh_user) {
             script_args.push("--grant-user".to_string());
             script_args.push(shell_escape_single(ssh_user));
         }
@@ -1484,8 +1500,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
 
         let (code, stdout, stderr) = run_res?;
         if code != 0 {
-            let combined = format!("{stderr} {stdout}").to_ascii_lowercase();
-            if combined.contains("password") || combined.contains("sudo:") {
+            if is_sudo_password_required(&stderr) {
                 return Err(PiDeskError::SudoRequired("Install Pi-Agent".into()));
             }
             let detail = if !stderr.trim().is_empty() {
@@ -1509,6 +1524,8 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
         let script = "systemctl disable --now pidesk-agent.service 2>/dev/null || true; \
                       rm -f /etc/systemd/system/pidesk-agent.service /usr/local/bin/pidesk-agent /etc/pidesk-agent.env; \
                       rm -rf /var/lib/pidesk-agent; \
+                      userdel pidesk-agent 2>/dev/null || true; \
+                      groupdel pidesk-agent 2>/dev/null || true; \
                       systemctl daemon-reload";
         let (code, _stdout, stderr) = if let Some(pw) = sudo_password {
             let stdin_payload = format!("{pw}\n");
@@ -1520,8 +1537,7 @@ systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null || t
             self.exec_command(&cmd).await?
         };
         if code != 0 {
-            let lower = stderr.to_ascii_lowercase();
-            if lower.contains("password") || lower.contains("sudo:") {
+            if is_sudo_password_required(&stderr) {
                 return Err(PiDeskError::SudoRequired("Uninstall Pi-Agent".into()));
             }
             return Err(PiDeskError::CommandFailed {
@@ -1614,9 +1630,7 @@ impl SshBackend {
                     .await?
             };
             if scode != 0 {
-                let lower = sstderr.to_ascii_lowercase();
-                if lower.contains("password") || lower.contains("sudo:") || lower.contains("permission")
-                {
+                if is_sudo_password_required(&sstderr) || sstderr.to_ascii_lowercase().contains("permission") {
                     return Err(PiDeskError::SudoRequired("Read Pi-Agent token".into()));
                 }
                 return Err(PiDeskError::CommandFailed {
@@ -1659,9 +1673,12 @@ impl SshBackend {
         path: &str,
         token: Option<&str>,
     ) -> Result<(u16, String), PiDeskError> {
-        if path.contains(['\r', '\n']) || token.is_some_and(|t| t.contains(['\r', '\n'])) {
+        if !path.starts_with('/')
+            || path.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || token.is_some_and(|t| t.bytes().any(|b| b.is_ascii_control()))
+        {
             return Err(PiDeskError::InvalidInput(
-                "Invalid control characters in Pi-Agent tunnel request".into(),
+                "Invalid path or control characters in Pi-Agent tunnel request".into(),
             ));
         }
 
@@ -1687,8 +1704,13 @@ impl SshBackend {
         let auth_header = token
             .map(|t| format!("Authorization: Bearer {t}\r\n"))
             .unwrap_or_default();
+        let host_header = if bind_host.contains(':') {
+            format!("[{bind_host}]:{bind_port}")
+        } else {
+            format!("{bind_host}:{bind_port}")
+        };
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: {bind_host}:{bind_port}\r\n{auth_header}Connection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {host_header}\r\n{auth_header}Connection: close\r\n\r\n"
         );
 
         let buf = tokio::time::timeout(Duration::from_secs(15), async {
@@ -1734,6 +1756,28 @@ impl SshBackend {
             .unwrap_or(0);
         Ok((status_code, body.to_string()))
     }
+}
+
+fn is_valid_unix_grant_user(user: &str) -> bool {
+    if user.is_empty() || user == "root" || user.len() > 32 {
+        return false;
+    }
+    let bytes = user.as_bytes();
+    (bytes[0].is_ascii_lowercase() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn is_sudo_password_required(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("a password is required")
+        || lower.contains("password is required")
+        || lower.contains("sorry, try again")
+        || lower.contains("incorrect password")
+        || lower.contains("authentication failure")
+        || lower.contains("no tty present")
+        || lower.contains("a terminal is required")
 }
 
 fn validate_agent_version(raw: &str) -> Result<String, PiDeskError> {
@@ -1883,5 +1927,19 @@ mod tests {
         assert!(st.docker_access);
         assert_eq!(st.architecture, "aarch64");
         assert!(st.supported);
+    }
+
+    #[test]
+    fn validates_grant_user_and_sudo_prompt_detection() {
+        assert!(is_valid_unix_grant_user("pi"));
+        assert!(is_valid_unix_grant_user("_admin-1"));
+        assert!(!is_valid_unix_grant_user("root"));
+        assert!(!is_valid_unix_grant_user("1user"));
+        assert!(!is_valid_unix_grant_user("-user"));
+        assert!(!is_valid_unix_grant_user(""));
+
+        assert!(is_sudo_password_required("sudo: a password is required"));
+        assert!(is_sudo_password_required("sudo: no tty present and no askpass program specified"));
+        assert!(!is_sudo_password_required("pi is not in the sudoers file. This incident will be reported."));
     }
 }

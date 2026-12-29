@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +46,8 @@ import java.util.Locale
 @Composable
 fun AgentScreen(
     status: AgentStatus?,
+    isLoadingStatus: Boolean,
+    statusError: String?,
     isInstalling: Boolean,
     isLoadingData: Boolean,
     history: List<SystemMetrics>,
@@ -86,6 +88,8 @@ fun AgentScreen(
                             )
                             Text(
                                 text = when {
+                                    status == null && isLoadingStatus -> stringResource(R.string.agent_checking)
+                                    status == null && statusError != null -> stringResource(R.string.agent_status_error)
                                     status == null -> stringResource(R.string.agent_checking)
                                     status.running -> stringResource(R.string.agent_running)
                                     status.installed -> stringResource(R.string.agent_stopped)
@@ -117,6 +121,14 @@ fun AgentScreen(
                         )
                     }
 
+                    if (status == null && statusError != null) {
+                        Text(
+                            text = statusError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PiAmber
+                        )
+                    }
+
                     if (status != null && !status.supported) {
                         Text(
                             text = stringResource(R.string.agent_unsupported_arch, status.architecture),
@@ -145,7 +157,7 @@ fun AgentScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { onInstall(enableDocker) },
-                            enabled = !isInstalling && (status?.supported != false)
+                            enabled = !isInstalling && status != null && status.supported
                         ) {
                             if (isInstalling) {
                                 CircularProgressIndicator(
@@ -212,21 +224,44 @@ fun AgentScreen(
                             val maxCpu = history.maxOf { it.cpuTotalPercent.toDouble() }
                             val maxTemp = history.mapNotNull { it.socTempCelsius?.toDouble() }.maxOrNull()
                             val tempLabel = maxTemp?.let { String.format(Locale.US, "%.1f°C", it) } ?: "n/a"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("${stringResource(R.string.agent_samples)}: ${history.size}", style = MaterialTheme.typography.bodySmall)
-                                Text("${stringResource(R.string.agent_avg_cpu)}: ${String.format(Locale.US, "%.1f%%", avgCpu)}", style = MaterialTheme.typography.bodySmall)
-                                Text("${stringResource(R.string.agent_max_cpu)}: ${String.format(Locale.US, "%.1f%%", maxCpu)}", style = MaterialTheme.typography.bodySmall)
-                                Text("${stringResource(R.string.agent_max_temp)}: $tempLabel", style = MaterialTheme.typography.bodySmall)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        "${stringResource(R.string.agent_samples)}: ${history.size}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        "${stringResource(R.string.agent_avg_cpu)}: ${String.format(Locale.US, "%.1f%%", avgCpu)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        "${stringResource(R.string.agent_max_cpu)}: ${String.format(Locale.US, "%.1f%%", maxCpu)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        "${stringResource(R.string.agent_max_temp)}: $tempLabel",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            items(alerts, key = { it.id }) { alert ->
+            itemsIndexed(alerts, key = { idx, alert -> "${alert.id}-$idx" }) { _, alert ->
                 PiCard(contentPadding = 12.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

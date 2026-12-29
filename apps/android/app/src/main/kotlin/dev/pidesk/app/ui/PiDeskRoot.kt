@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     var prefillHostname by remember { mutableStateOf("") }
     var prefillName by remember { mutableStateOf("") }
     var prefillPort by remember { mutableStateOf("22") }
+    var prefillHostKey by remember { mutableStateOf<String?>(null) }
 
     val unsavedDiscovered = remember(state.discoveredHosts, state.hosts) {
         state.discoveredHosts.filter { found ->
@@ -290,6 +292,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                     prefillName = ""
                                     prefillHostname = ""
                                     prefillPort = "22"
+                                    prefillHostKey = null
                                     showAddHostDialog = true
                                 }) {
                                     Text(stringResource(R.string.action_add_host))
@@ -385,6 +388,8 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         )
                         ToolsSubTab.AGENT -> AgentScreen(
                             status = state.agentStatus,
+                            isLoadingStatus = state.isLoadingAgentStatus,
+                            statusError = state.agentStatusError,
                             isInstalling = state.isInstallingAgent,
                             isLoadingData = state.isLoadingAgentData,
                             history = state.agentHistory,
@@ -508,6 +513,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                             prefillName = ""
                             prefillHostname = ""
                             prefillPort = "22"
+                            prefillHostKey = null
                             showAddHostDialog = true
                         }) {
                             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
@@ -608,6 +614,10 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                     prefillName = found.name
                                     prefillHostname = found.ip ?: found.hostname
                                     prefillPort = found.port.takeIf { it in 1..65535 }?.toString() ?: "22"
+                                    prefillHostKey = found.hostname
+                                    if (found.ip == null) {
+                                        vm.resolveDiscoveredHost(found.hostname)
+                                    }
                                     showAddHostDialog = true
                                 }
                         ) {
@@ -649,6 +659,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         val context = LocalContext.current
         var name by remember(prefillName) { mutableStateOf(prefillName) }
         var hostname by remember(prefillHostname) { mutableStateOf(prefillHostname) }
+        var hostnameEdited by remember(prefillHostname, prefillHostKey) { mutableStateOf(false) }
         var portText by remember(prefillPort) { mutableStateOf(prefillPort) }
         var username by remember { mutableStateOf("pi") }
         var usePassword by remember { mutableStateOf(true) }
@@ -656,6 +667,18 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         var privateKeyPem by remember { mutableStateOf("") }
         var keyFileName by remember { mutableStateOf<String?>(null) }
         var keyFileTooLarge by remember { mutableStateOf(false) }
+
+        LaunchedEffect(state.discoveredHosts, prefillHostKey) {
+            val key = prefillHostKey ?: return@LaunchedEffect
+            if (!hostnameEdited) {
+                val resolvedIp = state.discoveredHosts
+                    .firstOrNull { it.hostname.equals(key, ignoreCase = true) }
+                    ?.ip
+                if (!resolvedIp.isNullOrBlank()) {
+                    hostname = resolvedIp
+                }
+            }
+        }
 
         val keyPickerLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument()
@@ -700,7 +723,15 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                    OutlinedTextField(value = hostname, onValueChange = { hostname = it }, label = { Text("Hostname / IP") }, singleLine = true)
+                    OutlinedTextField(
+                        value = hostname,
+                        onValueChange = {
+                            hostname = it
+                            hostnameEdited = true
+                        },
+                        label = { Text("Hostname / IP") },
+                        singleLine = true
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = portText,

@@ -107,6 +107,7 @@
 "agent.subtitle" = "7-Tage-Metrik-Historie und Schwellwert-Alerts über verschlüsselten SSH-Tunnel";
 "agent.close" = "Schließen";
 "agent.checking" = "Prüfe Status…";
+"agent.status_error" = "Statusprüfung fehlgeschlagen";
 "agent.running" = "Aktiv";
 "agent.stopped" = "Installiert (gestoppt)";
 "agent.not_installed" = "Nicht installiert";

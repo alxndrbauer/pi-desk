@@ -7,6 +7,7 @@ object FfiSessionFactory {
         profile: HostProfile,
         secret: String?,
         privateKeyPem: String?,
-        expectedFingerprint: String?
+        expectedFingerprint: String?,
+        resolvedHostnameOverride: String? = null
     ): SshConnectResult = SshConnectResult.NativeLibsMissing
 }

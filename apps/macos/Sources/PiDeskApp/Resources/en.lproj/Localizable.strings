@@ -107,6 +107,7 @@
 "agent.subtitle" = "7-day metric history and threshold alerts via encrypted SSH tunnel";
 "agent.close" = "Close";
 "agent.checking" = "Checking status…";
+"agent.status_error" = "Status check failed";
 "agent.running" = "Running";
 "agent.stopped" = "Installed (stopped)";
 "agent.not_installed" = "Not installed";
