@@ -5,13 +5,138 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      security_audit: ${{ steps.filter.outputs.security_audit }}
+      android: ${{ steps.filter.outputs.android }}
+      macos: ${{ steps.filter.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify Changed Files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          rust=false
+          security_audit=false
+          android=false
+          macos=false
+          run_all_triggered=false
+          changed_files=""
+
+          run_all() {
+            rust=true
+            security_audit=true
+            android=true
+            macos=true
+            run_all_triggered=true
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "Manual workflow_dispatch triggered; running all checks."
+            run_all
+          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              changed_files="$(git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD)"
+            elif [[ -n "$PR_BASE_SHA" && -n "$PR_HEAD_SHA" ]] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              changed_files="$(git -c core.quotepath=false diff --name-only --no-renames "${PR_BASE_SHA}...${PR_HEAD_SHA}")"
+            else
+              echo "Could not resolve pull_request diff range; falling back to all checks."
+              run_all
+            fi
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              changed_files="$(git -c core.quotepath=false diff --name-only --no-renames "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA")"
+            else
+              echo "Could not resolve push diff range; falling back to all checks."
+              run_all
+            fi
+          else
+            echo "Unhandled event '$EVENT_NAME'; falling back to all checks."
+            run_all
+          fi
+
+          if [[ "$run_all_triggered" == "false" ]]; then
+            if [[ -n "$changed_files" ]]; then
+              echo "Changed files:"
+              printf '%s\n' "$changed_files"
+              while IFS= read -r file; do
+                [[ -z "$file" ]] && continue
+                case "$file" in
+                  .github/workflows/ci.yml|Cargo.toml|Cargo.lock|rust-toolchain|rust-toolchain.toml|.cargo/*)
+                    run_all
+                    break
+                    ;;
+                  crates/pidesk-domain/*|crates/pidesk-core/*|crates/pidesk-ffi/*)
+                    rust=true
+                    android=true
+                    macos=true
+                    if [[ "$file" == */Cargo.toml ]]; then
+                      security_audit=true
+                    fi
+                    ;;
+                  crates/*)
+                    rust=true
+                    if [[ "$file" == */Cargo.toml ]]; then
+                      security_audit=true
+                    fi
+                    ;;
+                  apps/android/*|scripts/build-android-ffi.sh)
+                    android=true
+                    ;;
+                  apps/macos/*|scripts/build-macos-ffi.sh)
+                    macos=true
+                    ;;
+                esac
+              done <<< "$changed_files"
+            else
+              echo "No changed files detected."
+            fi
+          fi
+
+          {
+            echo "rust=$rust"
+            echo "security_audit=$security_audit"
+            echo "android=$android"
+            echo "macos=$macos"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Smart CI Path Filter"
+            echo ""
+            echo "| Check | Run |"
+            echo "| :--- | :--- |"
+            echo "| Rust Test & Clippy | \`$rust\` |"
+            echo "| Rust Security Audit | \`$security_audit\` |"
+            echo "| Android Unit Tests & Debug APK | \`$android\` |"
+            echo "| macOS FFI & Swift Build | \`$macos\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   rust:
     name: Rust Test & Clippy
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,6 +149,8 @@ jobs:
 
   security-audit:
     name: Rust Security Audit
+    needs: changes
+    if: needs.changes.outputs.security_audit == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -36,6 +163,8 @@ jobs:
 
   android:
     name: Android Unit Tests & Debug APK
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +192,8 @@ jobs:
 
   macos:
     name: macOS FFI & Swift Build
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,3 +202,56 @@ jobs:
       - run: ./scripts/build-macos-ffi.sh
       - working-directory: apps/macos
         run: swift build
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, rust, android, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      RUST_EXPECTED: ${{ needs.changes.outputs.rust }}
+      RUST_RESULT: ${{ needs.rust.result }}
+      ANDROID_EXPECTED: ${{ needs.changes.outputs.android }}
+      ANDROID_RESULT: ${{ needs.android.result }}
+      MACOS_EXPECTED: ${{ needs.changes.outputs.macos }}
+      MACOS_RESULT: ${{ needs.macos.result }}
+    steps:
+      - name: Verify Required Checks
+        run: |
+          set -euo pipefail
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::Detect Changed Paths job did not succeed (result: $CHANGES_RESULT)."
+            exit 1
+          fi
+
+          failed=0
+
+          check_job() {
+            local name="$1"
+            local expected="$2"
+            local result="$3"
+
+            if [[ "$expected" == "true" ]]; then
+              if [[ "$result" != "success" ]]; then
+                echo "::error::$name was expected to run and succeed, but ended with '$result'."
+                failed=1
+              else
+                echo "PASS: $name ($result)"
+              fi
+            else
+              if [[ "$result" == "skipped" || "$result" == "success" ]]; then
+                echo "PASS: $name (not affected: $result)"
+              else
+                echo "::error::$name was not expected to run, but ended with '$result'."
+                failed=1
+              fi
+            fi
+          }
+
+          check_job "Rust Test & Clippy" "$RUST_EXPECTED" "$RUST_RESULT"
+          check_job "Android Unit Tests & Debug APK" "$ANDROID_EXPECTED" "$ANDROID_RESULT"
+          check_job "macOS FFI & Swift Build" "$MACOS_EXPECTED" "$MACOS_RESULT"
+
+          exit "$failed"
