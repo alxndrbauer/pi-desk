@@ -84,6 +84,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     var confirmReboot by remember { mutableStateOf(false) }
     var prefillHostname by remember { mutableStateOf("") }
     var prefillName by remember { mutableStateOf("") }
+    var prefillPort by remember { mutableStateOf("22") }
 
     val unsavedDiscovered = remember(state.discoveredHosts, state.hosts) {
         state.discoveredHosts.filter { found ->
@@ -288,6 +289,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                 Button(onClick = {
                                     prefillName = ""
                                     prefillHostname = ""
+                                    prefillPort = "22"
                                     showAddHostDialog = true
                                 }) {
                                     Text(stringResource(R.string.action_add_host))
@@ -489,6 +491,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         IconButton(onClick = {
                             prefillName = ""
                             prefillHostname = ""
+                            prefillPort = "22"
                             showAddHostDialog = true
                         }) {
                             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
@@ -588,6 +591,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                 .clickable {
                                     prefillName = found.name
                                     prefillHostname = found.ip ?: found.hostname
+                                    prefillPort = found.port.takeIf { it in 1..65535 }?.toString() ?: "22"
                                     showAddHostDialog = true
                                 }
                         ) {
@@ -599,7 +603,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(found.name, fontWeight = FontWeight.Medium)
                                     Text(
-                                        text = listOfNotNull(found.hostname, found.ip).distinct().joinToString(" · "),
+                                        text = listOfNotNull(found.ip, found.hostname).distinct().joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -629,7 +633,7 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         val context = LocalContext.current
         var name by remember(prefillName) { mutableStateOf(prefillName) }
         var hostname by remember(prefillHostname) { mutableStateOf(prefillHostname) }
-        var portText by remember { mutableStateOf("22") }
+        var portText by remember(prefillPort) { mutableStateOf(prefillPort) }
         var username by remember { mutableStateOf("pi") }
         var usePassword by remember { mutableStateOf(true) }
         var secret by remember { mutableStateOf("") }
