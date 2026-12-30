@@ -108,4 +108,24 @@
     <string name="agent_avg_cpu">Ø CPU</string>
     <string name="agent_max_cpu">Max. CPU</string>
     <string name="agent_max_temp">Max. Temp</string>
+    <string name="local_network_permission_banner">Zugriff auf das lokale Netzwerk ist erforderlich, um Raspberry Pis im WLAN zu finden und zu verbinden.</string>
+    <string name="local_network_permission_allow">Erlauben</string>
+    <string name="action_show">Anzeigen</string>
+    <string name="action_hide">Verbergen</string>
+    <string name="appearance_title">Darstellung</string>
+    <string name="theme_mode_label">Design</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Hell</string>
+    <string name="theme_dark">Dunkel</string>
+    <string name="dynamic_color_title">Material You</string>
+    <string name="dynamic_color_subtitle">Farben an dein System-Hintergrundbild anpassen</string>
+    <string name="dynamic_color_unsupported">Erfordert Android 12 oder neuer</string>
+    <string name="hosts_title">Hosts</string>
+    <string name="action_clear_search">Suche leeren</string>
+    <string name="action_export_import">Export / Import</string>
+    <string name="action_appearance">Darstellung</string>
+    <string name="action_switch_host">Host wechseln</string>
+    <string name="chart_now">Jetzt</string>
+    <string name="chart_collecting">Sammle…</string>
+    <string name="history_live_hint">Live-Sitzung · Pi-Agent für 24h/7d-Historie</string>
 </resources>

@@ -108,4 +108,24 @@
     <string name="agent_avg_cpu">Avg CPU</string>
     <string name="agent_max_cpu">Max CPU</string>
     <string name="agent_max_temp">Max Temp</string>
+    <string name="local_network_permission_banner">Local network access is required to discover and connect to Raspberry Pis on your Wi-Fi.</string>
+    <string name="local_network_permission_allow">Allow</string>
+    <string name="action_show">Show</string>
+    <string name="action_hide">Hide</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="theme_mode_label">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="dynamic_color_title">Material You</string>
+    <string name="dynamic_color_subtitle">Adapt colors to your system wallpaper</string>
+    <string name="dynamic_color_unsupported">Requires Android 12 or newer</string>
+    <string name="hosts_title">Hosts</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_export_import">Export / Import</string>
+    <string name="action_appearance">Appearance</string>
+    <string name="action_switch_host">Switch host</string>
+    <string name="chart_now">Now</string>
+    <string name="chart_collecting">Collecting…</string>
+    <string name="history_live_hint">Live session · Install Pi-Agent for 24h/7d history</string>
 </resources>

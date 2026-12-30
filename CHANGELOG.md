@@ -4,6 +4,21 @@ All notable changes to Pi-Desk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-beta.6] - 2026-12-29
+
+### Changed
+- Enable Material You dynamic colors by default on Android 12+ with a toggle in the new Appearance sheet alongside System/Light/Dark mode, full Material 3 tonal surfaces, and dynamic edge-to-edge system bars
+- Replace the full-width Android bottom bar with a floating pill navigation dock (`FloatingNavDock`) featuring an animated active label, icon badges, and auto-hide in detail views and when the keyboard is open
+- Streamline the Android TopAppBar with a direct clickable host switcher, Appearance sheet button, and dedicated Material Symbols vector icons across all screens
+- Polish all Android screens with Material 3 Expressive styling (tonal cards, animated ring gauges, smoothed 15m/1h/6h/24h history charts with automatic Pi-Agent & local history, expressive loading indicator, pill search bars, and segmented controls)
+
+## [0.1.0-beta.5] - 2026-12-29
+
+### Fixed
+- Declare and request `ACCESS_LOCAL_NETWORK` at runtime on Android 17 (API 37) before starting mDNS discovery and LAN scanning so Android no longer opens the system device picker or blocks local sockets
+- Set `KeyboardType.Password`, disable auto-correct and auto-capitalization, and add a Show/Hide toggle on Android password, sudo, and transfer passphrase fields (and disable auto-correct on username and hostname fields)
+- Add SSH `keyboard-interactive` authentication fallback alongside password auth and include the attempted username in rejected credential errors
+
 ## [0.1.0-beta.4] - 2026-12-29
 
 ### Added

@@ -388,6 +388,33 @@ fn split_sections(raw: &str) -> std::collections::HashMap<&str, String> {
     map
 }
 
+async fn try_keyboard_interactive_auth(
+    handle: &mut client::Handle<ClientHandler>,
+    username: &str,
+    password: &str,
+) -> bool {
+    let Ok(mut resp) = handle.authenticate_keyboard_interactive_start(username, None).await else {
+        return false;
+    };
+    for _ in 0..5 {
+        match resp {
+            client::KeyboardInteractiveAuthResponse::Success => return true,
+            client::KeyboardInteractiveAuthResponse::Failure { .. } => return false,
+            client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                let answers: Vec<String> = prompts
+                    .iter()
+                    .map(|_| password.to_string())
+                    .collect();
+                match handle.authenticate_keyboard_interactive_respond(answers).await {
+                    Ok(next) => resp = next,
+                    Err(_) => return false,
+                }
+            }
+        }
+    }
+    false
+}
+
 fn expand_tilde(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/") {
         if let Ok(home) = std::env::var("HOME") {
@@ -604,11 +631,16 @@ impl HostBackend for SshBackend {
                 let pw = secret.as_deref().ok_or_else(|| {
                     PiDeskError::AuthenticationFailed("Password not provided".into())
                 })?;
-                handle
+                let pw_ok = handle
                     .authenticate_password(&self.profile.username, pw)
                     .await
                     .map_err(|e| PiDeskError::AuthenticationFailed(e.to_string()))?
-                    .success()
+                    .success();
+                if pw_ok {
+                    true
+                } else {
+                    try_keyboard_interactive_auth(&mut handle, &self.profile.username, pw).await
+                }
             }
             AuthMethod::SshKey { key_path, .. } => {
                 if let Some(pem) = private_key_pem.as_deref() {
@@ -710,9 +742,10 @@ impl HostBackend for SshBackend {
         };
 
         if !auth_ok {
-            return Err(PiDeskError::AuthenticationFailed(
-                "SSH server rejected credentials".into(),
-            ));
+            return Err(PiDeskError::AuthenticationFailed(format!(
+                "SSH server rejected credentials for user '{}'",
+                self.profile.username
+            )));
         }
 
         let mut guard = self.session.lock().await;

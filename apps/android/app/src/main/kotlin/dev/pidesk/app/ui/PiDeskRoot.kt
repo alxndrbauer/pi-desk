@@ -1,47 +1,46 @@
 package dev.pidesk.app.ui
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,31 +54,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pidesk.app.R
-import dev.pidesk.app.model.AuthKind
 import dev.pidesk.app.model.ConnectionMode
+import dev.pidesk.app.ui.components.FloatingNavDock
+import dev.pidesk.app.ui.components.FloatingNavDockClearance
 import dev.pidesk.app.ui.components.PiCard
+import dev.pidesk.app.ui.components.PiStatusBanner
 import dev.pidesk.app.ui.components.PillBadge
 import dev.pidesk.app.ui.components.StatusDot
-import dev.pidesk.app.ui.theme.PiAmber
-import dev.pidesk.app.ui.theme.PiBlue
-import dev.pidesk.app.ui.theme.PiGreen
+import dev.pidesk.app.ui.theme.PiDeskThemeDefaults
+import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
+    val semantic = PiDeskThemeDefaults.semantic
     var showHostSheet by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
     var showAddHostDialog by remember { mutableStateOf(false) }
     var showTransferDialog by remember { mutableStateOf(false) }
     var confirmReboot by remember { mutableStateOf(false) }
@@ -87,6 +92,24 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
     var prefillName by remember { mutableStateOf("") }
     var prefillPort by remember { mutableStateOf("22") }
     var prefillHostKey by remember { mutableStateOf<String?>(null) }
+    var requestedLocalNetOnce by remember { mutableStateOf(false) }
+
+    val localNetPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        vm.onLocalNetworkPermissionResult(granted)
+    }
+
+    LaunchedEffect(state.needsLocalNetworkPermission) {
+        if (state.needsLocalNetworkPermission && !requestedLocalNetOnce && Build.VERSION.SDK_INT >= 37) {
+            requestedLocalNetOnce = true
+            localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.refreshLocalNetworkPermission()
+    }
 
     val unsavedDiscovered = remember(state.discoveredHosts, state.hosts) {
         state.discoveredHosts.filter { found ->
@@ -98,131 +121,146 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                title = {
-                    Column {
+    val isDetailOpen = (state.activeTab == NavTab.DOCKER && state.selectedContainerId != null) ||
+        (state.activeTab == NavTab.SERVICES && state.selectedServiceUnit != null) ||
+        (state.activeTab == NavTab.TOOLS && state.toolsSubTab == ToolsSubTab.FILES && state.selectedFileEntry != null)
+    val isImeVisible = WindowInsets.isImeVisible
+    val showFloatingDock = state.selectedHost != null && !isDetailOpen && !isImeVisible
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = if (showFloatingDock) {
+        FloatingNavDockClearance + navBarBottom
+    } else {
+        navBarBottom + 16.dp
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ),
+                    title = {
                         Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = stringResource(R.string.action_switch_host),
+                                    onClick = { showHostSheet = true }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             StatusDot(
-                                color = if (state.metrics != null) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 8.dp
+                                color = if (state.metrics != null) semantic.ok else MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 9.dp
                             )
-                            Text(
-                                text = state.selectedHost?.name ?: stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (state.selectedHost?.mode == ConnectionMode.DEMO) {
-                                PillBadge(text = "DEMO", color = PiBlue)
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = state.selectedHost?.name ?: stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (state.selectedHost?.mode == ConnectionMode.DEMO) {
+                                        PillBadge(text = "DEMO", color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_chevron_down),
+                                        contentDescription = stringResource(R.string.action_switch_host),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                state.selectedHost?.hostname?.takeIf { it.isNotBlank() }?.let { hostAddr ->
+                                    Text(
+                                        text = hostAddr,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
-                        Text(
-                            text = state.selectedHost?.hostname ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    state.metrics?.let { m ->
-                        val tempStr = m.socTempCelsius?.let { String.format(" · %.0f°C", it) } ?: ""
-                        PillBadge(
-                            text = "${m.cpuTotalPercent.roundToInt()}%$tempStr",
-                            color = PiGreen
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    TextButton(onClick = vm::cycleThemeMode) {
-                        val modeLabel = when (state.themeMode) {
-                            ThemeMode.SYSTEM -> "Auto"
-                            ThemeMode.DARK -> "Dark"
-                            ThemeMode.LIGHT -> "Light"
+                    },
+                    actions = {
+                        state.metrics?.let { m ->
+                            val tempStr = m.socTempCelsius?.let { String.format(Locale.US, " · %.0f°C", it) } ?: ""
+                            val chipColor = when {
+                                m.cpuTotalPercent >= 90f -> semantic.critical
+                                m.cpuTotalPercent >= 70f -> semantic.warn
+                                else -> semantic.ok
+                            }
+                            PillBadge(
+                                text = "${m.cpuTotalPercent.roundToInt()}%$tempStr",
+                                color = chipColor,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { vm.selectTab(NavTab.OVERVIEW) }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
-                        Text(modeLabel, style = MaterialTheme.typography.labelMedium)
+                        IconButton(onClick = { showAppearanceSheet = true }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_palette),
+                                contentDescription = stringResource(R.string.action_appearance)
+                            )
+                        }
+                        if (state.selectedHost != null) {
+                            IconButton(onClick = { confirmReboot = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_power_restart),
+                                    contentDescription = stringResource(R.string.action_reboot)
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = { showHostSheet = true }) {
-                        Text("Hosts (${state.hosts.size})", style = MaterialTheme.typography.labelMedium)
-                    }
-                    if (state.selectedHost != null) {
-                        IconButton(onClick = { confirmReboot = true }) {
-                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.action_reboot))
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+            ) {
+                if (state.needsLocalNetworkPermission) {
+                    PiStatusBanner(
+                        message = stringResource(R.string.local_network_permission_banner),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        TextButton(onClick = {
+                            localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+                        }) {
+                            Text(stringResource(R.string.local_network_permission_allow))
                         }
                     }
                 }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = state.activeTab == NavTab.OVERVIEW,
-                    onClick = { vm.selectTab(NavTab.OVERVIEW) },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_overview)) }
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == NavTab.PROCESSES,
-                    onClick = { vm.selectTab(NavTab.PROCESSES) },
-                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
-                    label = {
-                        val count = if (state.processes.isNotEmpty()) " (${state.processes.size})" else ""
-                        Text("${stringResource(R.string.tab_processes)}$count")
-                    }
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == NavTab.DOCKER,
-                    onClick = { vm.selectTab(NavTab.DOCKER) },
-                    icon = { Icon(Icons.Default.Build, contentDescription = null) },
-                    label = {
-                        val count = if (state.containers.isNotEmpty()) " (${state.containers.size})" else ""
-                        Text("${stringResource(R.string.tab_docker)}$count", maxLines = 1)
-                    }
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == NavTab.SERVICES,
-                    onClick = { vm.selectTab(NavTab.SERVICES) },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_services), maxLines = 1) }
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == NavTab.TOOLS,
-                    onClick = { vm.selectTab(NavTab.TOOLS) },
-                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
-                    label = { Text(stringResource(R.string.tab_tools), maxLines = 1) }
-                )
-            }
-        }
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding)) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            state.availableUpdate?.let { update ->
-                val uriHandler = LocalUriHandler.current
-                Surface(
-                    color = PiBlue.copy(alpha = 0.12f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                state.availableUpdate?.let { update ->
+                    val uriHandler = LocalUriHandler.current
+                    PiStatusBanner(
+                        message = stringResource(R.string.update_available, update.version),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.update_available, update.version),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
                         TextButton(onClick = { uriHandler.openUri(update.url) }) {
                             Text(stringResource(R.string.update_open))
                         }
@@ -234,27 +272,16 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         }
                     }
                 }
-            }
 
-            state.errorMessage?.let { msg ->
-                Surface(
-                    color = PiAmber.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                state.errorMessage?.let { msg ->
+                    PiStatusBanner(
+                        message = msg,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        icon = Icons.Default.Warning,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = PiAmber)
-                        Text(
-                            text = msg,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
-                        )
                         TextButton(onClick = vm::retryConnect) {
                             Text(stringResource(R.string.action_retry))
                         }
@@ -263,620 +290,298 @@ fun PiDeskRoot(vm: PiDeskViewModel = viewModel()) {
                         }
                     }
                 }
-            }
 
-            if (state.selectedHost == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PiCard(contentPadding = 20.dp, modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.empty_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = stringResource(R.string.empty_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = {
-                                    prefillName = ""
-                                    prefillHostname = ""
-                                    prefillPort = "22"
-                                    prefillHostKey = null
-                                    showAddHostDialog = true
-                                }) {
-                                    Text(stringResource(R.string.action_add_host))
+                if (state.selectedHost == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PiCard(contentPadding = 24.dp, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.empty_title),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.empty_subtitle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(onClick = {
+                                        prefillName = ""
+                                        prefillHostname = ""
+                                        prefillPort = "22"
+                                        prefillHostKey = null
+                                        showAddHostDialog = true
+                                    }) {
+                                        Text(stringResource(R.string.action_add_host))
+                                    }
+                                    OutlinedButton(onClick = vm::addDemoHost) {
+                                        Text(stringResource(R.string.action_try_demo))
+                                    }
                                 }
-                                OutlinedButton(onClick = vm::addDemoHost) {
-                                    Text(stringResource(R.string.action_try_demo))
+                            }
+                        }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = state.activeTab,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "tab_content"
+                    ) { tab ->
+                        when (tab) {
+                            NavTab.OVERVIEW -> OverviewScreen(
+                                metrics = state.metrics,
+                                history = state.history,
+                                containers = state.containers,
+                                processes = state.processes,
+                                isConnecting = state.isConnecting,
+                                hostname = state.selectedHost?.hostname,
+                                errorMessage = state.errorMessage,
+                                onRetry = vm::retryConnect,
+                                onNavigateTab = vm::selectTab,
+                                historyRange = state.historyRange,
+                                onSelectHistoryRange = vm::selectHistoryRange,
+                                showAgentHistoryHint = state.selectedHost?.mode != ConnectionMode.DEMO && !state.hasAgentHistory,
+                                onOpenAgentTab = {
+                                    vm.selectTab(NavTab.TOOLS)
+                                    vm.selectToolsSubTab(ToolsSubTab.AGENT)
+                                },
+                                bottomContentPadding = bottomClearance
+                            )
+                            NavTab.PROCESSES -> ProcessesScreen(
+                                processes = state.processes,
+                                onKill = vm::killProcess,
+                                bottomContentPadding = bottomClearance
+                            )
+                            NavTab.DOCKER -> DockerScreen(
+                                containers = state.containers,
+                                containerHistory = state.containerHistory,
+                                selectedContainerId = state.selectedContainerId,
+                                selectedDetails = state.selectedContainerDetails,
+                                logs = state.containerLogs,
+                                logsPaused = state.logsPaused,
+                                onAction = vm::performContainerAction,
+                                onSelectLogs = vm::selectContainerLogs,
+                                onTogglePause = vm::toggleLogsPaused,
+                                bottomContentPadding = bottomClearance
+                            )
+                            NavTab.SERVICES -> ServicesScreen(
+                                services = state.services,
+                                selectedUnit = state.selectedServiceUnit,
+                                logs = state.serviceLogs,
+                                onRefresh = vm::refreshServices,
+                                onAction = vm::performServiceAction,
+                                onSelectLogs = vm::selectServiceLogs,
+                                bottomContentPadding = bottomClearance
+                            )
+                            NavTab.TOOLS -> Column(modifier = Modifier.fillMaxSize()) {
+                                val subTabs = listOf(
+                                    ToolsSubTab.TERMINAL to R.string.tab_terminal,
+                                    ToolsSubTab.FILES to R.string.tab_files,
+                                    ToolsSubTab.GPIO to R.string.tab_gpio,
+                                    ToolsSubTab.AGENT to R.string.tab_agent
+                                )
+                                if (!(state.toolsSubTab == ToolsSubTab.FILES && state.selectedFileEntry != null)) {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    ) {
+                                        subTabs.forEachIndexed { index, (subTab, labelRes) ->
+                                            SegmentedButton(
+                                                selected = state.toolsSubTab == subTab,
+                                                onClick = { vm.selectToolsSubTab(subTab) },
+                                                shape = SegmentedButtonDefaults.itemShape(
+                                                    index = index,
+                                                    count = subTabs.size
+                                                ),
+                                                label = { Text(stringResource(labelRes), maxLines = 1) }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when (state.toolsSubTab) {
+                                        ToolsSubTab.TERMINAL -> TerminalScreen(
+                                            hostname = state.selectedHost?.hostname ?: "pi",
+                                            lines = state.terminalLines,
+                                            onSendCommand = vm::sendTerminalCommand,
+                                            onClear = vm::clearTerminal,
+                                            bottomContentPadding = bottomClearance
+                                        )
+                                        ToolsSubTab.FILES -> FilesScreen(
+                                            currentPath = state.currentRemotePath,
+                                            entries = state.fileEntries,
+                                            selectedFile = state.selectedFileEntry,
+                                            selectedFileText = state.selectedFileText,
+                                            onLoadDirectory = vm::loadDirectory,
+                                            onNavigateUp = vm::navigateUpDirectory,
+                                            onOpenFile = vm::openFilePreview,
+                                            onSaveFile = vm::saveFileText,
+                                            onCreateFolder = vm::createFolder,
+                                            onDeleteEntry = vm::deleteRemoteEntry,
+                                            bottomContentPadding = bottomClearance
+                                        )
+                                        ToolsSubTab.GPIO -> GpioScreen(
+                                            pins = state.gpioPins,
+                                            onRefresh = vm::refreshGpio,
+                                            onAction = vm::performGpioAction,
+                                            bottomContentPadding = bottomClearance
+                                        )
+                                        ToolsSubTab.AGENT -> AgentScreen(
+                                            status = state.agentStatus,
+                                            isLoadingStatus = state.isLoadingAgentStatus,
+                                            statusError = state.agentStatusError,
+                                            isInstalling = state.isInstallingAgent,
+                                            isLoadingData = state.isLoadingAgentData,
+                                            history = state.agentHistory,
+                                            alerts = state.agentAlerts,
+                                            onRefreshStatus = vm::refreshAgentStatus,
+                                            onInstall = vm::installAgent,
+                                            onUninstall = vm::uninstallAgent,
+                                            onFetchData = vm::fetchAgentData,
+                                            bottomContentPadding = bottomClearance
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            } else when (state.activeTab) {
-                NavTab.OVERVIEW -> OverviewScreen(
-                    metrics = state.metrics,
-                    history = state.history,
-                    containers = state.containers,
-                    processes = state.processes,
-                    isConnecting = state.isConnecting,
-                    hostname = state.selectedHost?.hostname,
-                    errorMessage = state.errorMessage,
-                    onRetry = vm::retryConnect,
-                    onNavigateTab = vm::selectTab
-                )
-                NavTab.PROCESSES -> ProcessesScreen(state.processes, vm::killProcess)
-                NavTab.DOCKER -> DockerScreen(
-                    containers = state.containers,
-                    containerHistory = state.containerHistory,
-                    selectedContainerId = state.selectedContainerId,
-                    selectedDetails = state.selectedContainerDetails,
-                    logs = state.containerLogs,
-                    logsPaused = state.logsPaused,
-                    onAction = vm::performContainerAction,
-                    onSelectLogs = vm::selectContainerLogs,
-                    onTogglePause = vm::toggleLogsPaused
-                )
-                NavTab.SERVICES -> ServicesScreen(
-                    services = state.services,
-                    selectedUnit = state.selectedServiceUnit,
-                    logs = state.serviceLogs,
-                    onRefresh = vm::refreshServices,
-                    onAction = vm::performServiceAction,
-                    onSelectLogs = vm::selectServiceLogs
-                )
-                NavTab.TOOLS -> Column {
-                    PrimaryTabRow(
-                        selectedTabIndex = state.toolsSubTab.ordinal,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        Tab(
-                            selected = state.toolsSubTab == ToolsSubTab.TERMINAL,
-                            onClick = { vm.selectToolsSubTab(ToolsSubTab.TERMINAL) },
-                            text = { Text(stringResource(R.string.tab_terminal)) }
-                        )
-                        Tab(
-                            selected = state.toolsSubTab == ToolsSubTab.FILES,
-                            onClick = { vm.selectToolsSubTab(ToolsSubTab.FILES) },
-                            text = { Text(stringResource(R.string.tab_files)) }
-                        )
-                        Tab(
-                            selected = state.toolsSubTab == ToolsSubTab.GPIO,
-                            onClick = { vm.selectToolsSubTab(ToolsSubTab.GPIO) },
-                            text = { Text(stringResource(R.string.tab_gpio)) }
-                        )
-                        Tab(
-                            selected = state.toolsSubTab == ToolsSubTab.AGENT,
-                            onClick = { vm.selectToolsSubTab(ToolsSubTab.AGENT) },
-                            text = { Text(stringResource(R.string.tab_agent)) }
-                        )
-                    }
-                    when (state.toolsSubTab) {
-                        ToolsSubTab.TERMINAL -> TerminalScreen(
-                            hostname = state.selectedHost?.hostname ?: "pi",
-                            lines = state.terminalLines,
-                            onSendCommand = vm::sendTerminalCommand,
-                            onClear = vm::clearTerminal
-                        )
-                        ToolsSubTab.FILES -> FilesScreen(
-                            currentPath = state.currentRemotePath,
-                            entries = state.fileEntries,
-                            selectedFile = state.selectedFileEntry,
-                            selectedFileText = state.selectedFileText,
-                            onLoadDirectory = vm::loadDirectory,
-                            onNavigateUp = vm::navigateUpDirectory,
-                            onOpenFile = vm::openFilePreview,
-                            onSaveFile = vm::saveFileText,
-                            onCreateFolder = vm::createFolder,
-                            onDeleteEntry = vm::deleteRemoteEntry
-                        )
-                        ToolsSubTab.GPIO -> GpioScreen(
-                            pins = state.gpioPins,
-                            onRefresh = vm::refreshGpio,
-                            onAction = vm::performGpioAction
-                        )
-                        ToolsSubTab.AGENT -> AgentScreen(
-                            status = state.agentStatus,
-                            isLoadingStatus = state.isLoadingAgentStatus,
-                            statusError = state.agentStatusError,
-                            isInstalling = state.isInstallingAgent,
-                            isLoadingData = state.isLoadingAgentData,
-                            history = state.agentHistory,
-                            alerts = state.agentAlerts,
-                            onRefreshStatus = vm::refreshAgentStatus,
-                            onInstall = vm::installAgent,
-                            onUninstall = vm::uninstallAgent,
-                            onFetchData = vm::fetchAgentData
-                        )
-                    }
-                }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showFloatingDock,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            FloatingNavDock(
+                activeTab = state.activeTab,
+                processCount = state.processes.size,
+                containerCount = state.containers.size,
+                onSelectTab = vm::selectTab
+            )
         }
     }
 
     state.pendingHostKeyPrompt?.let { prompt ->
-        AlertDialog(
-            onDismissRequest = vm::dismissPendingHostKey,
-            title = {
-                Text(
-                    stringResource(
-                        if (prompt.isChanged) R.string.tofu_changed_title else R.string.tofu_unknown_title
-                    )
-                )
-            },
-            text = {
-                val msg = if (prompt.expectedFingerprint != null) {
-                    "${prompt.hostname} (${prompt.algorithm})\nExpected: ${prompt.expectedFingerprint}\nActual: ${prompt.fingerprint}"
-                } else {
-                    "${prompt.hostname} (${prompt.algorithm})\nFingerprint: ${prompt.fingerprint}"
-                }
-                Text(msg)
-            },
-            confirmButton = {
-                TextButton(onClick = vm::approvePendingHostKey) {
-                    Text(stringResource(R.string.tofu_trust))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = vm::dismissPendingHostKey) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        HostKeyPromptDialog(
+            prompt = prompt,
+            onApprove = vm::approvePendingHostKey,
+            onDismiss = vm::dismissPendingHostKey
         )
     }
 
-    state.pendingSudoAction?.let {
-        var sudoPassword by remember(it) { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = vm::dismissPendingSudoPrompt,
-            title = { Text(stringResource(R.string.sudo_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.sudo_prompt))
-                    OutlinedTextField(
-                        value = sudoPassword,
-                        onValueChange = { sudoPassword = it },
-                        label = { Text(stringResource(R.string.sudo_password_label)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = sudoPassword.isNotEmpty(),
-                    onClick = { vm.submitPendingSudoPassword(sudoPassword) }
-                ) {
-                    Text(stringResource(R.string.sudo_submit))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = vm::dismissPendingSudoPrompt) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+    state.pendingSudoAction?.let { action ->
+        SudoPromptDialog(
+            action = action,
+            onSubmit = vm::submitPendingSudoPassword,
+            onDismiss = vm::dismissPendingSudoPrompt
         )
     }
 
     if (confirmReboot) {
-        val hostLabel = state.selectedHost?.hostname ?: "Host"
-        AlertDialog(
-            onDismissRequest = { confirmReboot = false },
-            title = { Text(stringResource(R.string.action_reboot)) },
-            text = { Text(stringResource(R.string.confirm_reboot_msg, hostLabel)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmReboot = false
-                        vm.rebootHost()
-                    }
-                ) { Text(stringResource(R.string.action_reboot)) }
+        RebootConfirmDialog(
+            hostLabel = state.selectedHost?.hostname ?: "Host",
+            onConfirm = {
+                confirmReboot = false
+                vm.rebootHost()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmReboot = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+            onDismiss = { confirmReboot = false }
+        )
+    }
+
+    if (showAppearanceSheet) {
+        AppearanceSheet(
+            themeMode = state.themeMode,
+            dynamicColor = state.dynamicColor,
+            onSelectThemeMode = vm::setThemeMode,
+            onToggleDynamicColor = vm::setDynamicColor,
+            onDismiss = { showAppearanceSheet = false }
         )
     }
 
     if (showHostSheet) {
-        ModalBottomSheet(onDismissRequest = { showHostSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Hosts", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    Row {
-                        IconButton(onClick = { showTransferDialog = true }) {
-                            Icon(Icons.Default.Share, contentDescription = "Export / Import")
-                        }
-                        IconButton(onClick = {
-                            prefillName = ""
-                            prefillHostname = ""
-                            prefillPort = "22"
-                            prefillHostKey = null
-                            showAddHostDialog = true
-                        }) {
-                            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.action_add_host))
-                        }
-                    }
+        HostsBottomSheet(
+            hosts = state.hosts,
+            selectedHostId = state.selectedHostId,
+            unsavedDiscovered = unsavedDiscovered,
+            isScanningLan = state.isScanningLan,
+            needsLocalNetworkPermission = state.needsLocalNetworkPermission,
+            onSelectHost = vm::selectHost,
+            onRemoveHost = vm::removeHost,
+            onAddDemoHost = vm::addDemoHost,
+            onScanLan = vm::scanLan,
+            onRequestLocalNetPermission = {
+                localNetPermissionLauncher.launch("android.permission.ACCESS_LOCAL_NETWORK")
+            },
+            onOpenTransfer = { showTransferDialog = true },
+            onOpenAddHost = {
+                prefillName = ""
+                prefillHostname = ""
+                prefillPort = "22"
+                prefillHostKey = null
+                showAddHostDialog = true
+            },
+            onSelectDiscovered = { found ->
+                prefillName = found.name
+                prefillHostname = found.ip ?: found.hostname
+                prefillPort = found.port.takeIf { it in 1..65535 }?.toString() ?: "22"
+                prefillHostKey = found.hostname
+                if (found.ip == null) {
+                    vm.resolveDiscoveredHost(found.hostname)
                 }
-
-                state.hosts.forEach { host ->
-                    val isSelected = host.id == state.selectedHostId
-                    PiCard(
-                        isHighlighted = isSelected,
-                        contentPadding = 12.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                vm.selectHost(host.id)
-                                showHostSheet = false
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                StatusDot(
-                                    color = if (isSelected) PiGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    size = 8.dp
-                                )
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(host.name, fontWeight = FontWeight.SemiBold)
-                                        if (host.mode == ConnectionMode.DEMO) {
-                                            PillBadge(text = "DEMO", color = PiBlue)
-                                        }
-                                    }
-                                    Text(
-                                        host.hostname,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { vm.removeHost(host.id) }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = stringResource(R.string.action_delete_host),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (state.hosts.none { it.mode == ConnectionMode.DEMO }) {
-                    OutlinedButton(
-                        onClick = {
-                            vm.addDemoHost()
-                            showHostSheet = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.action_try_demo))
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(stringResource(R.string.discovered_lan), style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { vm.scanLan() }, enabled = !state.isScanningLan) {
-                        Text(stringResource(if (state.isScanningLan) R.string.discovery_scanning else R.string.discovery_scan))
-                    }
-                }
-
-                if (unsavedDiscovered.isEmpty() && !state.isScanningLan) {
-                    Text(
-                        stringResource(R.string.discovery_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    unsavedDiscovered.forEach { found ->
-                        PiCard(
-                            contentPadding = 12.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefillName = found.name
-                                    prefillHostname = found.ip ?: found.hostname
-                                    prefillPort = found.port.takeIf { it in 1..65535 }?.toString() ?: "22"
-                                    prefillHostKey = found.hostname
-                                    if (found.ip == null) {
-                                        vm.resolveDiscoveredHost(found.hostname)
-                                    }
-                                    showAddHostDialog = true
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(found.name, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        text = listOfNotNull(found.ip, found.hostname).distinct().joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = found.serviceType,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    stringResource(R.string.planned_v2),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)
-                )
-            }
-        }
+                showAddHostDialog = true
+            },
+            onDismiss = { showHostSheet = false }
+        )
     }
 
     if (showAddHostDialog) {
-        val context = LocalContext.current
-        var name by remember(prefillName) { mutableStateOf(prefillName) }
-        var hostname by remember(prefillHostname) { mutableStateOf(prefillHostname) }
-        var hostnameEdited by remember(prefillHostname, prefillHostKey) { mutableStateOf(false) }
-        var portText by remember(prefillPort) { mutableStateOf(prefillPort) }
-        var username by remember { mutableStateOf("pi") }
-        var usePassword by remember { mutableStateOf(true) }
-        var secret by remember { mutableStateOf("") }
-        var privateKeyPem by remember { mutableStateOf("") }
-        var keyFileName by remember { mutableStateOf<String?>(null) }
-        var keyFileTooLarge by remember { mutableStateOf(false) }
-
-        LaunchedEffect(state.discoveredHosts, prefillHostKey) {
-            val key = prefillHostKey ?: return@LaunchedEffect
-            if (!hostnameEdited) {
-                val resolvedIp = state.discoveredHosts
-                    .firstOrNull { it.hostname.equals(key, ignoreCase = true) }
-                    ?.ip
-                if (!resolvedIp.isNullOrBlank()) {
-                    hostname = resolvedIp
-                }
-            }
-        }
-
-        val keyPickerLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            if (uri != null) {
-                val maxKeyBytes = 65_536
-                var tooLarge = false
-                val content = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(4096)
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n <= 0) break
-                            if (out.size() + n > maxKeyBytes) {
-                                tooLarge = true
-                                break
-                            }
-                            out.write(buf, 0, n)
-                        }
-                        if (tooLarge) null else out.toString(Charsets.UTF_8.name())
-                    }
-                }.getOrNull()
-                if (tooLarge) {
-                    keyFileTooLarge = true
-                } else if (!content.isNullOrBlank()) {
-                    privateKeyPem = content
-                    keyFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "SSH Key"
-                    keyFileTooLarge = false
-                }
-            }
-        }
-
-        val canSubmit = hostname.isNotBlank() && (usePassword || privateKeyPem.isNotBlank())
-
-        AlertDialog(
-            onDismissRequest = { showAddHostDialog = false },
-            title = { Text(stringResource(R.string.action_add_host)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                    OutlinedTextField(
-                        value = hostname,
-                        onValueChange = {
-                            hostname = it
-                            hostnameEdited = true
-                        },
-                        label = { Text("Hostname / IP") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = portText,
-                            onValueChange = { portText = it },
-                            label = { Text("Port") },
-                            singleLine = true,
-                            modifier = Modifier.weight(0.35f)
-                        )
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it },
-                            label = { Text("Username") },
-                            singleLine = true,
-                            modifier = Modifier.weight(0.65f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = usePassword,
-                            onClick = {
-                                usePassword = true
-                                keyFileTooLarge = false
-                            },
-                            label = { Text("Password") }
-                        )
-                        FilterChip(
-                            selected = !usePassword,
-                            onClick = { usePassword = false },
-                            label = { Text("SSH Key") }
-                        )
-                    }
-                    if (!usePassword) {
-                        OutlinedButton(
-                            onClick = { keyPickerLauncher.launch(arrayOf("*/*")) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                keyFileName?.let { stringResource(R.string.ssh_key_loaded, it) }
-                                    ?: stringResource(R.string.action_select_key_file)
-                            )
-                        }
-                        OutlinedTextField(
-                            value = privateKeyPem,
-                            onValueChange = {
-                                privateKeyPem = it
-                                keyFileTooLarge = false
-                            },
-                            label = { Text(stringResource(R.string.ssh_key_placeholder)) },
-                            supportingText = if (keyFileTooLarge) {
-                                { Text(stringResource(R.string.ssh_key_too_large)) }
-                            } else {
-                                null
-                            },
-                            isError = keyFileTooLarge,
-                            minLines = 3,
-                            maxLines = 5,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                        )
-                        if (privateKeyPem.isBlank() && !keyFileTooLarge) {
-                            Text(
-                                text = stringResource(R.string.ssh_key_required),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = secret,
-                        onValueChange = { secret = it },
-                        label = { Text(if (usePassword) "Password" else "Passphrase (optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true
-                    )
-                }
+        AddHostDialog(
+            prefillName = prefillName,
+            prefillHostname = prefillHostname,
+            prefillPort = prefillPort,
+            prefillHostKey = prefillHostKey,
+            discoveredHosts = state.discoveredHosts,
+            onAddHost = { name, hostname, port, username, authKind, secret, privateKeyPem ->
+                vm.addHost(
+                    name = name,
+                    hostname = hostname,
+                    port = port,
+                    username = username,
+                    authKind = authKind,
+                    secret = secret,
+                    privateKeyPem = privateKeyPem
+                )
+                showAddHostDialog = false
+                showHostSheet = false
             },
-            confirmButton = {
-                TextButton(
-                    enabled = canSubmit,
-                    onClick = {
-                        if (canSubmit) {
-                            val parsedPort = portText.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
-                            val auth = if (usePassword) AuthKind.PASSWORD else AuthKind.SSH_KEY
-                            vm.addHost(
-                                name = name.trim(),
-                                hostname = hostname.trim(),
-                                port = parsedPort,
-                                username = username.trim(),
-                                authKind = auth,
-                                secret = secret,
-                                privateKeyPem = if (usePassword) "" else privateKeyPem
-                            )
-                            showAddHostDialog = false
-                            showHostSheet = false
-                        }
-                    }
-                ) { Text(stringResource(R.string.action_add_host)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddHostDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+            onDismiss = { showAddHostDialog = false }
         )
     }
 
     if (showTransferDialog) {
-        var passphrase by remember { mutableStateOf("") }
-        var uriInput by remember { mutableStateOf("") }
-        var feedback by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showTransferDialog = false },
-            title = { Text("Encrypted Host Transfer") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = passphrase,
-                        onValueChange = { passphrase = it },
-                        label = { Text("Passphrase (min. 8 chars)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = uriInput,
-                        onValueChange = { uriInput = it },
-                        label = { Text("pidesk://import?...") },
-                        maxLines = 3
-                    )
-                    feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.importHostsUri(uriInput, passphrase)
-                        .onSuccess { count -> feedback = "Imported $count host(s)" }
-                        .onFailure { err -> feedback = err.message }
-                }) { Text("Import") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    vm.exportHostsUri(passphrase)
-                        .onSuccess { uri -> uriInput = uri; feedback = "Encrypted URI generated" }
-                        .onFailure { err -> feedback = err.message }
-                }) { Text("Export") }
-            }
+        TransferHostsDialog(
+            onImportUri = vm::importHostsUri,
+            onExportUri = vm::exportHostsUri,
+            onDismiss = { showTransferDialog = false }
         )
     }
 }

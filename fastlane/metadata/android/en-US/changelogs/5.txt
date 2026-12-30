@@ -1,0 +1,4 @@
+Beta 5 (v0.1.0-beta.5):
+- Request ACCESS_LOCAL_NETWORK on Android 17 so LAN discovery and SSH work without the system device picker
+- Fix Android password, sudo, and username keyboard options (no suggestions or auto-caps) and add a Show/Hide password toggle
+- Add SSH keyboard-interactive fallback and clearer auth error messages

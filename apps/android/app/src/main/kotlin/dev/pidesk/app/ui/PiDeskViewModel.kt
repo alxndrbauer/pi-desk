@@ -2,6 +2,9 @@ package dev.pidesk.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pidesk.app.BuildConfig
@@ -13,6 +16,7 @@ import dev.pidesk.app.data.HostKeyPrompt
 import dev.pidesk.app.data.HostSession
 import dev.pidesk.app.data.HostStore
 import dev.pidesk.app.data.MdnsDiscoveryManager
+import dev.pidesk.app.data.MetricsHistoryStore
 import dev.pidesk.app.data.SecretStore
 import dev.pidesk.app.data.SshConnectResult
 import dev.pidesk.app.data.SudoRequiredException
@@ -29,12 +33,15 @@ import dev.pidesk.app.model.DockerContainerDetails
 import dev.pidesk.app.model.HostProfile
 import dev.pidesk.app.model.GpioPin
 import dev.pidesk.app.model.GpioPinAction
+import dev.pidesk.app.model.HistoryRange
 import dev.pidesk.app.model.LogLine
 import dev.pidesk.app.model.ProcessInfo
 import dev.pidesk.app.model.RemoteFileEntry
 import dev.pidesk.app.model.ServiceAction
 import dev.pidesk.app.model.SystemMetrics
 import dev.pidesk.app.model.SystemdService
+import dev.pidesk.app.model.compactSystemMetricsForMemory
+import dev.pidesk.app.model.mergeSystemMetricsHistory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,6 +73,8 @@ data class PiDeskUiState(
     val activeTab: NavTab = NavTab.OVERVIEW,
     val metrics: SystemMetrics? = null,
     val history: List<SystemMetrics> = emptyList(),
+    val historyRange: HistoryRange = HistoryRange.H1,
+    val hasAgentHistory: Boolean = false,
     val processes: List<ProcessInfo> = emptyList(),
     val containers: List<DockerContainer> = emptyList(),
     val containerHistory: Map<String, List<ContainerMetricPoint>> = emptyMap(),
@@ -93,11 +102,13 @@ data class PiDeskUiState(
     val discoveredHosts: List<DiscoveredHost> = emptyList(),
     val isScanningLan: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
     val availableUpdate: AvailableUpdate? = null,
     val updateCheckEnabled: Boolean = true,
     val pendingHostKeyPrompt: HostKeyPrompt? = null,
     val pendingSudoAction: PendingSudoAction? = null,
     val isConnecting: Boolean = false,
+    val needsLocalNetworkPermission: Boolean = false,
     val errorMessage: String? = null
 ) {
     val selectedHost: HostProfile? get() = hosts.firstOrNull { it.id == selectedHostId }
@@ -107,6 +118,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private val prefs = application.getSharedPreferences("pidesk_prefs", Context.MODE_PRIVATE)
     private val hostStore = HostStore(application)
     private val secretStore = SecretStore(application)
+    private val historyStore = MetricsHistoryStore(application)
     private val _uiState = MutableStateFlow(
         run {
             val initialHosts = hostStore.loadHosts()
@@ -116,6 +128,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 themeMode = runCatching {
                     ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
                 }.getOrDefault(ThemeMode.SYSTEM),
+                dynamicColor = prefs.getBoolean("dynamic_color", true),
                 updateCheckEnabled = BuildConfig.ENABLE_UPDATE_CHECK && prefs.getBoolean("update_check_enabled", true)
             )
         }
@@ -132,7 +145,22 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     private var agentStatusJob: Job? = null
     private var agentActionJob: Job? = null
     private var agentDataJob: Job? = null
+    private var discoveryStarted = false
+    private var lastPersistMs = 0L
     private val prevContainerCounters = mutableMapOf<String, CounterSnap>()
+
+    companion object {
+        private const val API_ANDROID_17 = 37
+        private const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    }
+
+    private fun hasLocalNetworkPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < API_ANDROID_17) return true
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            PERMISSION_ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun disconnectAsync(old: HostSession?) {
         if (old == null) return
@@ -142,16 +170,46 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        mdns.start()
         viewModelScope.launch {
             mdns.discovered.collect { list ->
                 _uiState.update { it.copy(discoveredHosts = list) }
             }
         }
-        scanLan()
-        connectSelectedHost()
+        val localNetGranted = hasLocalNetworkPermission()
+        _uiState.update { it.copy(needsLocalNetworkPermission = !localNetGranted) }
+        if (localNetGranted) {
+            discoveryStarted = true
+            mdns.start()
+            scanLan()
+            connectSelectedHost()
+        } else if (_uiState.value.selectedHost?.mode == ConnectionMode.DEMO) {
+            connectSelectedHost()
+        }
         if (BuildConfig.ENABLE_UPDATE_CHECK && _uiState.value.updateCheckEnabled) {
             checkForUpdates()
+        }
+    }
+
+    fun onLocalNetworkPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(needsLocalNetworkPermission = !granted) }
+        if (granted) {
+            if (!discoveryStarted) {
+                discoveryStarted = true
+                mdns.start()
+            }
+            scanLan()
+            if (session == null && _uiState.value.selectedHost != null) {
+                connectSelectedHost()
+            }
+        }
+    }
+
+    fun refreshLocalNetworkPermission() {
+        val granted = hasLocalNetworkPermission()
+        if (granted && _uiState.value.needsLocalNetworkPermission) {
+            onLocalNetworkPermissionResult(true)
+        } else if (!granted && !_uiState.value.needsLocalNetworkPermission) {
+            _uiState.update { it.copy(needsLocalNetworkPermission = true) }
         }
     }
 
@@ -179,6 +237,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun scanLan() {
+        if (_uiState.value.needsLocalNetworkPermission) return
         mdns.retryUnresolved()
         if (_uiState.value.isScanningLan) return
         viewModelScope.launch {
@@ -189,6 +248,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resolveDiscoveredHost(hostname: String) {
+        if (_uiState.value.needsLocalNetworkPermission) return
         if (!hostname.endsWith(".local", ignoreCase = true)) return
         viewModelScope.launch {
             mdns.resolveLocalIpv4(hostname)
@@ -199,14 +259,27 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activeTab = tab) }
     }
 
+    fun selectHistoryRange(range: HistoryRange) {
+        _uiState.update { it.copy(historyRange = range) }
+    }
+
     fun cycleThemeMode() {
         val next = when (_uiState.value.themeMode) {
             ThemeMode.SYSTEM -> ThemeMode.DARK
             ThemeMode.DARK -> ThemeMode.LIGHT
             ThemeMode.LIGHT -> ThemeMode.SYSTEM
         }
-        prefs.edit().putString("theme_mode", next.name).apply()
-        _uiState.update { it.copy(themeMode = next) }
+        setThemeMode(next)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        prefs.edit().putBoolean("dynamic_color", enabled).apply()
+        _uiState.update { it.copy(dynamicColor = enabled) }
     }
 
     fun clearError() {
@@ -296,6 +369,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
         secretStore.deleteSecret("ssh:$id")
         secretStore.deleteSecret("sshkey:$id")
         secretStore.deleteSecret("hostkey:$id")
+        historyStore.delete(id)
         val nextSelected = if (prevSelected == id) nextHosts.firstOrNull()?.id else prevSelected
         _uiState.update { it.copy(hosts = nextHosts, selectedHostId = nextSelected) }
         if (nextSelected != prevSelected || session == null) {
@@ -548,6 +622,23 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update {
                         it.copy(agentStatus = st, isLoadingAgentStatus = false, agentStatusError = null)
                     }
+                    if (st.running && !_uiState.value.hasAgentHistory) {
+                        viewModelScope.launch {
+                            val hist = runCatching { current.fetchAgentHistory(sudoPassword = null) }.getOrNull()
+                            if (session === current && !hist.isNullOrEmpty()) {
+                                _uiState.update { state ->
+                                    val merged = compactSystemMetricsForMemory(
+                                        mergeSystemMetricsHistory(state.history, hist)
+                                    )
+                                    state.copy(
+                                        history = merged,
+                                        agentHistory = hist,
+                                        hasAgentHistory = true
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 .onFailure { e ->
                     if (session !== current) return@launch
@@ -628,8 +719,17 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             }
                 .onSuccess { (hist, alerts) ->
                     if (session !== current) return@launch
-                    _uiState.update {
-                        it.copy(isLoadingAgentData = false, agentHistory = hist, agentAlerts = alerts)
+                    _uiState.update { state ->
+                        val merged = compactSystemMetricsForMemory(
+                            mergeSystemMetricsHistory(state.history, hist)
+                        )
+                        state.copy(
+                            isLoadingAgentData = false,
+                            history = merged,
+                            agentHistory = hist,
+                            agentAlerts = alerts,
+                            hasAgentHistory = hist.isNotEmpty() || state.hasAgentHistory
+                        )
                     }
                 }
                 .onFailure { e ->
@@ -679,6 +779,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     metrics = null,
                     history = emptyList(),
+                    hasAgentHistory = false,
                     processes = emptyList(),
                     containers = emptyList(),
                     containerHistory = emptyMap(),
@@ -714,6 +815,7 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 metrics = null,
                 history = emptyList(),
+                hasAgentHistory = false,
                 processes = emptyList(),
                 containers = emptyList(),
                 containerHistory = emptyMap(),
@@ -743,17 +845,39 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        lastPersistMs = 0L
+
         if (host.mode == ConnectionMode.DEMO) {
             val active = DemoHostSession(host.hostname)
             session = active
-            _uiState.update {
-                it.copy(
-                    isConnecting = false,
-                    terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
-                )
+            viewModelScope.launch {
+                val seeded = active.initialHistory()
+                if (session === active) {
+                    _uiState.update { state ->
+                        state.copy(
+                            history = mergeSystemMetricsHistory(seeded, state.history),
+                            hasAgentHistory = true,
+                            isConnecting = false,
+                            terminalLines = listOf("Connected to ${host.hostname} (type 'help' for commands)")
+                        )
+                    }
+                }
             }
             startSessionPolling(active)
             return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val persisted = historyStore.load(host.id, host.hostname)
+            if (persisted.isNotEmpty() && _uiState.value.selectedHostId == host.id) {
+                _uiState.update { state ->
+                    state.copy(
+                        history = compactSystemMetricsForMemory(
+                            mergeSystemMetricsHistory(persisted, state.history)
+                        )
+                    )
+                }
+            }
         }
 
         connectJob = viewModelScope.launch {
@@ -823,8 +947,11 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
                 SshConnectResult.NativeLibsMissing -> {
                     val fallback = DemoHostSession(host.hostname)
                     session = fallback
-                    _uiState.update {
-                        it.copy(
+                    val seeded = fallback.initialHistory()
+                    _uiState.update { state ->
+                        state.copy(
+                            history = mergeSystemMetricsHistory(seeded, state.history),
+                            hasAgentHistory = true,
                             isConnecting = false,
                             terminalLines = listOf("Connected to ${host.hostname} (Demo fallback)"),
                             errorMessage = "SSH native libs not bundled in this build — running Demo simulator for ${host.hostname}."
@@ -844,9 +971,20 @@ class PiDeskViewModel(application: Application) : AndroidViewModel(application) 
             while (isActive) {
                 runCatching { active.pollMetrics() }
                     .onSuccess { sample ->
+                        val hostProfile = _uiState.value.selectedHost
                         _uiState.update { state ->
-                            val nextHist = (state.history + sample).takeLast(150)
+                            val nextHist = compactSystemMetricsForMemory(
+                                mergeSystemMetricsHistory(state.history, listOf(sample))
+                            )
                             state.copy(metrics = sample, history = nextHist, errorMessage = null)
+                        }
+                        val now = System.currentTimeMillis()
+                        if (hostProfile != null && hostProfile.mode != ConnectionMode.DEMO && now - lastPersistMs >= 30_000L) {
+                            lastPersistMs = now
+                            val snapshot = _uiState.value.history
+                            viewModelScope.launch(Dispatchers.IO) {
+                                historyStore.save(hostProfile.id, snapshot)
+                            }
                         }
                     }
                     .onFailure { e ->

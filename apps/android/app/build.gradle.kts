@@ -12,8 +12,8 @@ android {
     }
   }
 
-  val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0-beta.4"
-  val pideskVersionCode = (findProperty("pideskVersionCode") as String?)?.toIntOrNull() ?: 4
+  val pideskVersion = (findProperty("pideskVersion") as String?) ?: "0.1.0-beta.6"
+  val pideskVersionCode = (findProperty("pideskVersionCode") as String?)?.toIntOrNull() ?: 6
 
   defaultConfig {
     applicationId = "dev.pidesk.app"
